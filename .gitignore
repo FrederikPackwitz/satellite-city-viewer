@@ -1,0 +1,38 @@
+# --- Python Compilation Caches ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# --- Package & Virtual Environments (Local) ---
+.venv/
+venv/
+env/
+ENV/
+.conda/
+.mamba/
+conda-bld/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# --- Streamlit Internal Runtime ---
+.streamlit/runtime/
+.streamlit/secrets.toml
+
+# --- OSMnx API Local Request Cache ---
+cache/
+
+# --- macOS System Files ---
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# --- IDEs & Local Text Editors ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
