@@ -14,6 +14,9 @@ All displayed data is acquired from SpatioTemporal Asset Catalogs (STAC). The im
 The base for this application is formed by the open-source framework [Streamlit](https://streamlit.io), which makes building web apps from Python scripts possible. Within this Streamlit page, the geospatial visualisation is managed by the Python package [leafmap](https://leafmap.org) more specifically, by the folium backend integrated in leafmap. 
 The city search mechanism and the retrieval of administrative borders are carried out by the Nominatim API within [OSMnx](https://osmnx.readthedocs.io/).
 
+## How to contribute?
+Everybody is welcome to file issues, suggest changes or develop completely new features. I'm open for collaboration! :smile:
+
 ## :books: References
 
 This application is built using open-source tools and public datasets. My thanks go to the following providers:
