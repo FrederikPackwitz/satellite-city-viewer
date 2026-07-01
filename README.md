@@ -1,7 +1,7 @@
 # :artificial_satellite: About Satellite City Viewer
 Satellite City Viewer is a Streamlit application that displays recent satellite imagery for a city of choice. Currently, RGB images from Sentinel-2, Synthetic Aperture Radar (SAR) images from Sentinel-1, and Thermal Infrared images from Landsat 8 and 9 are available.
  
-**Try the Web-App!:** [![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://satellite-city-viewer.streamlit.app)
+**Try the Web-App:**  [![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://satellite-city-viewer.streamlit.app)
 
 ## How does the filtering work?
 The purpose of this app is to only show satellite images that cover a given city sufficiently. Therefore, only tiles that cover at least 80% of the city area are included. 
