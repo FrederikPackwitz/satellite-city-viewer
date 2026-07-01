@@ -1,5 +1,8 @@
-# About Satellite City Viewer
+# :satellite: About Satellite City Viewer
 Satellite City Viewer is a Streamlit application that displays recent satellite imagery for a city of choice. Currently, RGB images from Sentinel-2, Synthetic Aperture Radar (SAR) images from Sentinel-1, and Thermal Infrared images from Landsat 8 and 9 are available.
+
+# Try the Web-App!
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://satellite-city-viewer.streamlit.app)
 
 ## How does the filtering work?
 The purpose of this app is to only show satellite images that cover a given city sufficiently. Therefore, only tiles that cover at least 80% of the city area are included. 
@@ -12,7 +15,7 @@ All displayed data is acquired from SpatioTemporal Asset Catalogs (STAC). The im
 The base for this application is formed by the open-source framework [Streamlit](https://streamlit.io), which makes building web apps from Python scripts possible. Within this Streamlit page, the geospatial visualisation is managed by the Python package [leafmap](https://leafmap.org) more specifically, by the folium backend integrated in leafmap. 
 The city search mechanism and the retrieval of administrative borders are carried out by the Nominatim API within [OSMnx](https://osmnx.readthedocs.io/).
 
-## References
+## :books: References
 
 This application is built using open-source tools and public datasets. My thanks go to the following providers:
 
