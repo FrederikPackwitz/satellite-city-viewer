@@ -45,12 +45,6 @@ DATA_CONFIG = {
 @st.cache_data(show_spinner=False)
 def get_most_popular_location(city_input: str) -> Union[Dict[str, str], str]:
     
-    # If already provided a comma, assume city and country are given
-    if "," in city_input:
-        parts = [p.strip() for p in city_input.split(",")]
-        if len(parts) >= 2:
-            return {"city": parts[0], "country": parts[-1]}
-
     # get 10 results    
     url = "https://nominatim.openstreetmap.org/search"
     params = {"q": city_input, "format": "json", "limit": 10, "addressdetails": 1}
@@ -65,15 +59,6 @@ def get_most_popular_location(city_input: str) -> Union[Dict[str, str], str]:
                 # sort by global importance 
                 data.sort(key=lambda x: x.get("importance", 0), reverse=True)
                 best_match = data[0]
-                
-                address = best_match.get("address", {})
-
-                local_city = address.get("city") or address.get("town") or address.get("municipality") or city_input
-                country = address.get("country")
-                
-                if local_city and country:
-                    # return a strict dictionary to force osmnx to look for polygons
-                    return {"city": local_city, "country": country}
                 
                 return best_match["display_name"]
             
