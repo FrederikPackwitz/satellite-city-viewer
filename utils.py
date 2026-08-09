@@ -40,34 +40,6 @@ DATA_CONFIG = {
         "colormap": "magma" 
     }
 }
-
-# function to find most likely search result for city search
-""""
-@st.cache_data(show_spinner=False)
-def get_most_popular_location(city_input: str) -> Union[Dict[str, str], str]:
-    
-    # get 10 results    
-    url = "https://nominatim.openstreetmap.org/search"
-    params = {"q": city_input, "format": "json", "limit": 10, "addressdetails": 1}
-    headers = {"User-Agent": "SatelliteCityViewer/1.0"} 
-    
-    try:
-        response = requests.get(url, params=params, headers=headers, timeout=5)
-        if response.status_code == 200:
-            data = response.json()
-            
-            if data:
-                # sort by global importance 
-                data.sort(key=lambda x: x.get("importance", 0), reverse=True)
-                best_match = data[0]
-                
-                return best_match["display_name"]
-            
-    except Exception as e:
-        st.warning(f"Geocoding pre-flight failed: {e}")
-        
-    return city_input
-"""
     
 # function for getting city borders as GeoDataFrame
 @st.cache_data(show_spinner="Retrieving city borders...")
