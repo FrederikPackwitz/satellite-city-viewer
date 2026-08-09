@@ -151,7 +151,7 @@ city_name = col2.text_input("Which city?", value="Darmstadt, Germany")
 if city_name and data_source:
 
     # get city borders
-    city_gdf, bbox = get_city_borders(city_name)
+    city_gdf, bbox, is_buffered = get_city_borders(city_name)
     
     if city_gdf is None or bbox is None:
         st.warning("No city found for you search!")
@@ -256,10 +256,17 @@ if city_name and data_source:
                 attribution="Data: ESA/USGS, Tiles: TiTiler"
             )
 
-            # display city borders
+            # --- City Borders ---
+
+            # name layer and adjust colour based on the buffer status
+            boundary_label = "buffer" if is_buffered else "border"
+            boundary_colour = "red" if is_buffered else None
+
+            # display city borders 
             m.add_gdf(
                 city_gdf, 
-                layer_name= f"{city_name} border", 
+                layer_name= f"{city_name} - {boundary_label}", 
+                color=boundary_colour,
                 fill_colors=["none"],
                 info_mode=None
             )

@@ -42,6 +42,7 @@ DATA_CONFIG = {
 }
 
 # function to find most likely search result for city search
+""""
 @st.cache_data(show_spinner=False)
 def get_most_popular_location(city_input: str) -> Union[Dict[str, str], str]:
     
@@ -66,16 +67,52 @@ def get_most_popular_location(city_input: str) -> Union[Dict[str, str], str]:
         st.warning(f"Geocoding pre-flight failed: {e}")
         
     return city_input
-
+"""
+    
 # function for getting city borders as GeoDataFrame
 @st.cache_data(show_spinner="Retrieving city borders...")
-def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float]]:
+def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float], bool]:
     try:
-        # find the most important global match
-        smart_query = get_most_popular_location(city_name)
+        # call Nominatim and ask for GeoJSON geometry
+        url = "https://nominatim.openstreetmap.org/search"
+        params = {
+            "q": city_name, 
+            "format": "json", 
+            "limit": 1, 
+            "polygon_geojson": 1 
+        }
+        headers = {"User-Agent": "SatelliteCityViewer/1.0"} 
         
-        # feed that absolute string directly into osmnx
-        gdf = ox.geocode_to_gdf(smart_query)
+        response = requests.get(url, params=params, headers=headers, timeout=5)
+        data = response.json()
+        
+        if not data:
+            return None, None
+            
+        best_match = data[0]
+        
+        # construct the GDF from Nominatim's GeoJSON response
+        geom = shape(best_match["geojson"])
+        gdf = gpd.GeoDataFrame({"name": [best_match["display_name"]]}, geometry=[geom], crs="EPSG:4326")
+
+        # initialise tracking flag
+        is_buffered = False
+        
+        # check if the geometry is a point or line and create a buffer
+        if gdf.iloc[0].geometry.geom_type in ['Point', 'MultiPoint', 'LineString', 'MultiLineString']:
+
+            # set tracking flag
+            is_buffered = True
+
+            # project to a local metric coordinate system to buffer in meters
+            local_crs = gdf.estimate_utm_crs()
+            gdf = gdf.to_crs(local_crs)
+            
+            # create a 5km (5000 meters) buffer to give the point an area
+            gdf['geometry'] = gdf.geometry.buffer(5000)
+            
+            # project back to WGS84
+            gdf = gdf.to_crs("EPSG:4326")
 
         # separate polygons, sort by size and only keep the largest (aviod influence of exclaves)
         exploded_gdf = gdf.explode(index_parts=False)
@@ -85,11 +122,11 @@ def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float]]:
 
         # get the bounding box
         bbox = gdf.total_bounds.tolist() 
-        return gdf, bbox
+        return gdf, bbox, is_buffered
     
     # if the city cannot be found, catch the crash and return empty variables
     except Exception:
-        return None, None
+        return None, None, False
 
 # function for listing available satellite imagery
 @st.cache_data(show_spinner="Retrieving satellite data...")
@@ -353,5 +390,6 @@ def get_auto_stretch_values(
 # test block to execute utils.py directly from the terminal
 if __name__ == "__main__":
     print("Testing API Connection...")
-    city_gdf, bbox = get_city_borders("Darmstadt, Germany")
+    city_gdf, bbox, is_buffered = get_city_borders("Darmstadt, Germany")
     print(f"Successfully retrieved bounding box: {bbox}")
+    print(f"Was it buffered? {is_buffered}")
