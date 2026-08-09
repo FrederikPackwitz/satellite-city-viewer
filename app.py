@@ -283,13 +283,13 @@ if city_name and data_source:
             # inject dual-fix javascript (scroll-jump fix + local memory tracking)
             map_html += f"""
             <script>
-                // fix leafmao scroll jump bug
+                // fix leafmap scroll jump bug
                 function fixZoomScrollJump() {{
                     const elements = document.querySelectorAll('.leaflet-control a, .leaflet-bar a');
                     elements.forEach(el => {{
-                        if (!el.dataset.scrollFixed) {{
-                            el.dataset.scrollFixed = "true";
-                            el.addEventListener('mousedown', function(e) {{ e.preventDefault(); }});
+                        if (el.getAttribute('href') === '#') {{
+                            el.removeAttribute('href'); // browser will no longer treat this as a link
+                            el.style.cursor = 'pointer'; // manually restore the pointing hand cursor
                         }}
                     }});
                 }}
@@ -327,12 +327,16 @@ if city_name and data_source:
                     }}
                 }}
 
-                // execute scripts when the iframe DOM is ready
-                document.addEventListener("DOMContentLoaded", function() {{
-                    fixZoomScrollJump();
-                    new MutationObserver(fixZoomScrollJump).observe(document.body, {{ childList: true, subtree: true }});
-                    applyMapState();
-                }});
+                // Execute immediately! The DOMContentLoaded event has already passed.
+                fixZoomScrollJump();
+                
+                // Observe the document for any UI elements Leaflet dynamically adds later
+                const observer = new MutationObserver(fixZoomScrollJump);
+                observer.observe(document.documentElement, {{ childList: true, subtree: true }});
+                
+                // Trigger the map state tracker
+                applyMapState();
+                
             </script>
             """
 
