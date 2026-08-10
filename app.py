@@ -319,6 +319,25 @@ if city_name and data_source:
                             var zoom = mapInstance.getZoom();
                             sessionStorage.setItem(storageKey, JSON.stringify({{lat: center.lat, lng: center.lng, zoom: zoom}}));
                         }});
+
+                        // enable scroll wheel in fullscreen mode
+                        document.addEventListener("fullscreenchange", function() {{
+                            if (document.fullscreenElement) {{
+                                mapInstance.scrollWheelZoom.enable();
+                            }} else {{
+                                mapInstance.scrollWheelZoom.disable();
+                            }}
+                        }});
+
+                        // fallback for Safari browsers
+                        document.addEventListener("webkitfullscreenchange", function() {{
+                            if (document.webkitFullscreenElement) {{
+                                mapInstance.scrollWheelZoom.enable();
+                            }} else {{
+                                mapInstance.scrollWheelZoom.disable();
+                            }}
+                        }});
+
                     }} else {{
                         // retry in 50ms if the map hasn't fully booted up yet
                         setTimeout(applyMapState, 50);
