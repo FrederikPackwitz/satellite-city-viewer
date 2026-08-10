@@ -5,7 +5,6 @@ from urllib3.util.retry import Retry
 from requests.exceptions import RequestException, JSONDecodeError
 from pystac_client import Client
 # --- SPATIAL & GEODETIC LIBRARIES ---
-import osmnx as ox
 import geopandas as gpd
 from shapely.geometry import shape
 from shapely.geometry.base import BaseGeometry
