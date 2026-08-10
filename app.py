@@ -34,7 +34,6 @@ st.markdown("""
 
         /* lock the input field specifically */
         div[data-testid="stSelectbox"] input {
-            pointer-events: none !important; /* Makes the input 'invisible' to the mouse */
             caret-color: transparent !important; /* Ensures no blinking line appears */
         }
 
