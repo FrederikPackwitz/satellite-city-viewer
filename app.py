@@ -1,10 +1,12 @@
 # --- USER INTERFACE & MAPPING ---
 import streamlit as st
 import leafmap.foliumap as leafmap
-# --- VISUALIZATION & MATH (For the Temperature Legend) ---
+# --- VISUALIZATION & MATH ---
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 import math
+import pandas as pd
+import altair as alt
 # --- LOCAL TIME CONVERSION ---
 from datetime import datetime
 from timezonefinder import TimezoneFinder
@@ -59,6 +61,16 @@ st.markdown("""
             width: 400px !important;
         }
 
+        /* hide the Streamlit element toolbar (fullscreen, save, etc.) */
+        [data-testid="stElementToolbar"] {
+            display: none !important;
+            visibility: hidden !important;
+        }
+
+        /* hide the Vega-Lite specific action menu (the three dots on the chart) */
+        .vega-embed summary {
+            display: none !important;
+        }
     </style>
 """, unsafe_allow_html=True)
 
@@ -158,7 +170,7 @@ if city_name and data_source:
         city_geom = city_gdf.geometry.unary_union
 
         # get satellite imagery
-        items = get_satellite_images(config["catalog_url"], config["collection"], bbox, city_geom)
+        items, timeline_data, next_overpass = get_satellite_images(config["catalog_url"], config["collection"], bbox, city_geom)
         
         if items:
 
@@ -383,6 +395,55 @@ if city_name and data_source:
             col1, col2 = st.columns(2)
             col1.metric("UTC (Universal Time Coordinated)", utc_display)
             col2.metric(f"Local Time ({tz_string})", local_display)
+
+            # --- OVERPASS TIMELINE ---
+            
+            st.divider()
+            st.subheader("Satellite Overpass Timeline")
+            
+            df = pd.DataFrame(timeline_data)
+
+            # format cloud cover to be a readable string instead of a float/NaN
+            df["Cloud Cover (%)"] = df["Cloud Cover (%)"].apply(
+                lambda x: f"{x}%" if pd.notnull(x) else "N/A"
+            )
+            
+            # map statuses to distinct colors
+            domain = ["Valid", "Filtered (Low Area Coverage)", "Filtered (High Cloud Cover)", "Next Predicted Overpass"]
+            range_ = ["#1f77b4", "#d3d3d3", "#a9a9a9", "#ff7f0e"] # Blue, light grey, dark grey, orange
+            
+            # build the interactive chart
+            chart = alt.Chart(df).mark_tick(
+                thickness=5,
+                size=40,
+                opacity=0.9
+            ).encode(
+                x=alt.X(
+                    'Date:T', 
+                    title='Timeline (Last 6 Months)',
+                    axis=alt.Axis(
+                        offset=15, 
+                        labelPadding=5,
+                        format="%B",
+                        tickCount="month",
+                        labelAlign="left",  # start text exactly on the 1st of the month
+                    )
+                ),
+                color=alt.Color(
+                    'Status:N', 
+                    scale=alt.Scale(domain=domain, range=range_), 
+                    legend=alt.Legend(
+                        title="Overpass Status", 
+                        orient="bottom",
+                        labelLimit=0
+                    )
+                ),
+                tooltip=['Date:T', 'Status:N', 'Cloud Cover (%):N']
+            ).properties(height=140)
+
+            st.altair_chart(chart, width="stretch")
+
+            # --- TEMPERATURE SCALE ---
             
             # display temperature scale when thermal imagery selected
             if "landsat" in config["collection"] and config.get("colormap"): 

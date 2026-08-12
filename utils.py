@@ -12,7 +12,7 @@ from shapely.geometry.base import BaseGeometry
 import concurrent.futures
 from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
 # --- TIME LIBRARIES ---
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 # --- STREAMLIT ---
 import streamlit as st
 # --- TYPE HINTING ---
@@ -144,21 +144,44 @@ def get_satellite_images(
     simplified_city_proj = city_gdf_proj.geometry.iloc[0].simplify(tolerance=50, preserve_topology=True)
     city_area = simplified_city_proj.area
 
-    # only include datasets, which cover at least 80% of the city area 
+    # initialise lists for valid items regarding spatial cover and timeline data
     spatially_valid_items = []
+    timeline_data = []
+
+    # --- SPATIAL FILTERING ---
+
+    # cycle trough all images to asses spatial coverage
     for item in items:
-            
+
+        # extract geometries 
         item_geom = shape(item.geometry)
         item_gdf_unprojected = gpd.GeoDataFrame(geometry=[item_geom], crs="EPSG:4326")
         item_gdf_proj = item_gdf_unprojected.to_crs(city_gdf_proj.crs)
         item_geom_proj = item_gdf_proj.geometry.iloc[0]
-        
+
+        # create coverage ratio to assess how much of the city is covered by the image
         intersection_area = item_geom_proj.intersection(simplified_city_proj).area
         coverage_ratio = intersection_area / city_area
         
-        # city covered?
+        # only include datasets, which cover at least 80% of the city area 
         if coverage_ratio >= 0.8:
             spatially_valid_items.append(item)
+        
+        else:
+            # read date of the image
+            dt = datetime.fromisoformat(item.properties["datetime"].replace("Z", "+00:00"))
+
+            # read global cloud cover value to display in the timeline
+            cloud = item.properties.get("eo:cloud_cover")
+
+            # add excluded datasets to timeline
+            timeline_data.append({
+                "Date": dt,
+                "Status": "Filtered (Low Area Coverage)",
+                "Cloud Cover (%)": round(cloud, 1) if cloud is not None else None
+            })
+
+    # --- PERFORMANCE OPMIMISATION ---
 
     # grab main thread's context
     ctx = get_script_run_ctx()
@@ -176,6 +199,8 @@ def get_satellite_images(
     adapter = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=4, max_retries=retry_strategy)
     http_session.mount("https://", adapter)
 
+    # --- CLOUD FILTERING ---
+
     # helper function to start cloud cover evaluation process
     def evaluate_cloud_cover(item):
         # inject context into background thread
@@ -184,37 +209,95 @@ def get_satellite_images(
         item_url = f"{catalog_url}/collections/{collection_id}/items/{item.id}"
         return get_local_cloud_cover(catalog_url, collection_id, item.id, item_url, bbox, _session=http_session)
 
-    filtered_items = []
-
     # use ThreadPoolExecutor to make multiple HTTP requests simultaneously
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
         cloud_results = list(executor.map(evaluate_cloud_cover, spatially_valid_items))
 
-    # compile final list of images
+    # initialise list for images that have to be filtered out
+    filtered_items = []
+
+    # cycle through all images to perfom cloud filtering
     for item, local_cloud_pct in zip(spatially_valid_items, cloud_results):
+
+        # read time and initialise variables
+        dt = datetime.fromisoformat(item.properties["datetime"].replace("Z", "+00:00"))
+        is_valid = False
+        status = "Evaluated"
 
         # automatically accept all SAR imagery (it penetrates clouds)
         if "sentinel-1" in collection_id.lower():
-            filtered_items.append(item)
+            is_valid = True
+            status = "Valid"
 
         # only accept local cloud cover <20% for sentinel-2 and landsat
         elif ("sentinel-2" in collection_id.lower() or "landsat" in collection_id.lower()) and local_cloud_pct is not None:
             if local_cloud_pct < 20: 
-                filtered_items.append(item)
+                is_valid = True
+                status = "Valid"
+            else:
+                status = "Filtered (High Cloud Cover)"
         
-        # global fallback if API statistics fail
+        # global fallback
         else:
             if item.properties.get("eo:cloud_cover", 100) < 20:
-                filtered_items.append(item)
+                is_valid = True
+                status = "Valid"
+            else:
+                status = "Filtered (High Cloud Cover)"
         
-        # stop, when target number of images reached
-        if len(filtered_items) == 5:
-            break
+        if is_valid:
+            filtered_items.append(item)
+
+        # Use local_cloud_pct if it succeeded, otherwise fall back to the global eo:cloud_cover
+        final_cloud = local_cloud_pct if local_cloud_pct is not None else item.properties.get("eo:cloud_cover")
+        
+        timeline_data.append({
+            "Date": dt,
+            "Status": status,
+            "Cloud Cover (%)": round(final_cloud, 1) if final_cloud is not None else None
+        })
+
+    # --- PREDICT NEXT SATELLITE OVERPASS ---
+
+    if items:
+        # Define the exact repeat cycle constant based on the satellite constellation
+        if "sentinel-2" in collection_id.lower():
+            repeat_cycle = timedelta(days=5)
+        elif "sentinel-1" in collection_id.lower():
+            repeat_cycle = timedelta(days=12) 
+        elif "landsat" in collection_id.lower():
+            repeat_cycle = timedelta(days=8)
+        else:
+            repeat_cycle = timedelta(days=16) # Global fallback
+
+        future_passes = []
+        now = datetime.now(timezone.utc)
+
+        for item in items:
+            pass_time = datetime.fromisoformat(item.properties["datetime"].replace("Z", "+00:00"))
+            
+            # Fast-forward this specific orbital track until it enters the future
+            while pass_time < now:
+                pass_time += repeat_cycle
+                
+            future_passes.append(pass_time)
+
+        # The closest future date among all tracks is the next predicted overpass
+        next_overpass = min(future_passes)
+        
+        timeline_data.append({
+            "Date": next_overpass,
+            "Status": "Next Predicted Overpass",
+            "Cloud Cover (%)": None
+        })
+    else:
+        next_overpass = None
 
     # close http session to free up system resources
     http_session.close()
 
-    return filtered_items
+    # return the top 5 valid items for mapping and the timeline data
+    return filtered_items[:5], timeline_data, next_overpass
 
 # funtion for filtering for the cloud cover over the city
 def get_local_cloud_cover(
