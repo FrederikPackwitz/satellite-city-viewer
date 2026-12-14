@@ -58,8 +58,8 @@ def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float], boo
         data = response.json()
         
         if not data:
-            return None, None
-            
+            return None, None, False
+
         best_match = data[0]
         
         # construct the GDF from Nominatim's GeoJSON response
@@ -319,7 +319,7 @@ def get_local_cloud_cover(
             return None # skip Sentinel-1 as SAR is not affected by clouds
             
         bbox_str = f"{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}"
-        base_params = {"assets": "scl", "bbox": bbox_str, "categorical": "true", "max_size": 256}
+        base_params = {"assets": target_asset, "bbox": bbox_str, "categorical": "true", "max_size": 256}
 
         if "planetarycomputer" in catalog_url:
             endpoint = "https://planetarycomputer.microsoft.com/api/data/v1/item/statistics"
