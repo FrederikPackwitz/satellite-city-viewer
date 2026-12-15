@@ -6,7 +6,7 @@ from requests.exceptions import RequestException, JSONDecodeError
 from pystac_client import Client
 # --- SPATIAL & GEODETIC LIBRARIES ---
 import geopandas as gpd
-from shapely.geometry import shape
+from shapely.geometry import shape, box, mapping
 from shapely.geometry.base import BaseGeometry
 # --- SYSTEM & CONCURRENCY LIBRARIES ---
 import concurrent.futures
@@ -87,6 +87,27 @@ def get_item_params(config: Dict[str, Any], item_id: str) -> Dict[str, str]:
         return {"collection": config["collection"], "item": item_id}
     item_url = f"{config['catalog_url']}/collections/{config['collection']}/items/{item_id}"
     return {"url": item_url}
+
+# function for getting asset statistics within the bbox (GET /statistics ignores bbox, POST with a feature does not)
+def get_area_statistics(
+    config: Dict[str, Any],
+    item_id: str,
+    asset: str,
+    bbox: List[float],
+    extra_params: Dict[str, Any],
+    _session: Union[requests.Session, Any] = requests,
+    timeout: int = 10
+    ) -> Optional[Dict[str, Any]]:
+
+    feature = {"type": "Feature", "properties": {}, "geometry": mapping(box(*bbox))}
+    params = {"assets": asset, "max_size": 256, **extra_params, **get_item_params(config, item_id)}
+
+    response = _session.post(TILERS[config["tiler"]]["statistics"], params=params, json=feature, timeout=timeout)
+    if response.status_code != 200:
+        return None
+
+    # band key differs per tiler ("lwir11_b1", "b1", ...), so take the first one
+    return next(iter(response.json()["properties"]["statistics"].values()), None)
 
 # function for getting city borders as GeoDataFrame
 @st.cache_data(show_spinner="Retrieving city borders...")
@@ -240,7 +261,8 @@ def get_satellite_images(
     retry_strategy = Retry(
         total=3,
         backoff_factor=1, 
-        status_forcelist=[429, 500, 502, 503, 504], 
+        status_forcelist=[429, 500, 502, 503, 504],
+        allowed_methods=["GET", "POST"],
     )
 
     adapter = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=4, max_retries=retry_strategy)
@@ -352,57 +374,42 @@ def get_local_cloud_cover(
         if cloud_mask is None:
             return None
 
-        target_asset = cloud_mask["asset"]
-        bbox_str = f"{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}"
-        base_params = {"assets": target_asset, "bbox": bbox_str, "categorical": "true", "max_size": 256}
+        stats = get_area_statistics(config, item_id, cloud_mask["asset"], bbox, {"categorical": "true"}, _session=_session)
 
-        endpoint = TILERS[config["tiler"]]["statistics"]
-        params = {**base_params, **get_item_params(config, item_id)}
+        if stats:
+            # categorical histogram: [[counts], [pixel values]]
+            categories = {int(val): count for count, val in zip(*stats["histogram"])}
 
-        response = _session.get(endpoint, params=params, timeout=10)
-        
-        if response.status_code == 200:
-            data = response.json()
-            asset_data = data.get(target_asset, {})
-            categories = asset_data.get("categories") or asset_data
-            
-            if isinstance(categories, dict):
-                # initialise values
-                total_pixels = 0
-                cloud_pixels = 0
-                
-                # classification layer logic (e.g. Sentinel-2 SCL)
-                if "classes" in cloud_mask:
-                    valid_classes = [str(i) for i in range(12)]
-                    cat_counts = {str(k): v for k, v in categories.items() if str(k) in valid_classes}
-                    if not cat_counts:
-                        return None
+            # initialise values
+            total_pixels = 0
+            cloud_pixels = 0
 
-                    total_pixels = sum(cat_counts.values())
-                    cloud_pixels = sum(cat_counts.get(str(c), 0) for c in cloud_mask["classes"])
-                    return (cloud_pixels / total_pixels) * 100 if total_pixels > 0 else None
+            # classification layer logic (e.g. Sentinel-2 SCL)
+            if "classes" in cloud_mask:
+                cat_counts = {k: v for k, v in categories.items() if k in range(12)}
+                if not cat_counts:
+                    return None
 
-                # bitmask layer logic (e.g. Landsat QA_PIXEL)
-                elif "bitmask" in cloud_mask:
-                    cloud_bitmask = cloud_mask["bitmask"]
+                total_pixels = sum(cat_counts.values())
+                cloud_pixels = sum(cat_counts.get(c, 0) for c in cloud_mask["classes"])
+                return (cloud_pixels / total_pixels) * 100 if total_pixels > 0 else None
 
-                    for pixel_val_str, count in categories.items():
-                        try:
-                            pixel_val = int(pixel_val_str)
-                            
-                            # skip fill values (bit 0) so they don't influence real target statistics
-                            if pixel_val & 1:
-                                continue
-                                
-                            total_pixels += count
-                            
-                            # execute a bitwise AND operator to check if any cloud flags are flipped
-                            if pixel_val & cloud_bitmask:
-                                cloud_pixels += count
-                        except ValueError:
-                            continue
-                            
-                    return (cloud_pixels / total_pixels) * 100 if total_pixels > 0 else None
+            # bitmask layer logic (e.g. Landsat QA_PIXEL)
+            elif "bitmask" in cloud_mask:
+                cloud_bitmask = cloud_mask["bitmask"]
+
+                for pixel_val, count in categories.items():
+                    # skip fill values (bit 0) so they don't influence real target statistics
+                    if pixel_val & 1:
+                        continue
+
+                    total_pixels += count
+
+                    # execute a bitwise AND operator to check if any cloud flags are flipped
+                    if pixel_val & cloud_bitmask:
+                        cloud_pixels += count
+
+                return (cloud_pixels / total_pixels) * 100 if total_pixels > 0 else None
                     
     # catch network-level issues (timeouts, dropped connections)
     except RequestException as e:
@@ -425,29 +432,12 @@ def get_auto_stretch_values(
     ) -> Tuple[float, float]:
 
     try:
-        target_asset = config["assets"][0]
+        # bounding box is the area considered for the brighness adjustment
+        stats = get_area_statistics(config, item_id, config["assets"][0], bbox, {"nodata": 0}, timeout=15)
 
-        # get bounding box as the area considered for the brighness adjustment
-        bbox_str = f"{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}"
+        if stats:
+            return stats["percentile_2"], stats["percentile_98"]
 
-        base_params = {"assets": target_asset, "bbox": bbox_str, "nodata": 0, "max_size": 256}
-
-        stats_endpoint = TILERS[config["tiler"]]["statistics"]
-        params = {**base_params, **get_item_params(config, item_id)}
-
-        response = requests.get(stats_endpoint, params=params, timeout=15)
-        
-        if response.status_code == 200:
-            data = response.json()
-            stats = data.get(target_asset) or data.get("b1")
-            
-            if stats:
-                if "percentile_2" in stats:
-                    return stats["percentile_2"], stats["percentile_98"]
-                elif "statistics" in stats:
-                    s = stats["statistics"]
-                    return s.get("pc2", 0), s.get("pc98", 3000)
-            
     # catch network-level issues (timeouts, dropped connections)
     except RequestException as e:
         st.warning(f"Network error during auto-stretch calculation: {e}")

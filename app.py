@@ -4,7 +4,7 @@ import leafmap.foliumap as leafmap
 # --- VISUALIZATION & MATH ---
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
-import math
+from matplotlib.ticker import MaxNLocator
 import pandas as pd
 import altair as alt
 # --- LOCAL TIME CONVERSION ---
@@ -420,17 +420,16 @@ if city_name and data_source:
                 hex_colors = [mcolors.to_hex(cmap(i / 10)) for i in range(11)]
                 css_gradient = f"linear-gradient(to right, {', '.join(hex_colors)})"
                 
-                # calculate ticks at every 5 degrees
-                start_tick = math.ceil(celsius_min / 5) * 5
-                end_tick = math.floor(celsius_max / 5) * 5
-                
+                # calculate readable ticks (1, 2, 5 or 10 degree steps) depending on the range
                 ticks_html = ""
                 if celsius_max > celsius_min:
-                    tick_values = range(start_tick, end_tick + 1, 5)
+                    tick_values = MaxNLocator(nbins=8, steps=[1, 2, 5, 10]).tick_values(celsius_min, celsius_max)
                     for val in tick_values:
+                        if not celsius_min <= val <= celsius_max:
+                            continue
                         pct = ((val - celsius_min) / (celsius_max - celsius_min)) * 100
                         # Notice we removed the \n from the end of this line!
-                        ticks_html += f'<span style="position: absolute; left: {pct}%; transform: translateX(-50%);">{val}</span>'
+                        ticks_html += f'<span style="position: absolute; left: {pct}%; transform: translateX(-50%);">{val:g}</span>'
                 
                 # build the HTML string
                 legend_html = f"""<div style="width: 100%; padding: 10px 0;">
