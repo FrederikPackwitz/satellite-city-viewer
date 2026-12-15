@@ -117,7 +117,7 @@ with st.sidebar:
     with st.expander("How is the app built?"):          
         st.markdown("""The base for this application is formed by the open source framework [Streamlit](https://streamlit.io) that makes building webapps from Python scripts possible.
         Within this Streamlit page the geospatial visualisation is managed by the Python package [leafmap](https://leafmap.org), more specifically by the folium backend
-        integrated in leafmap. The city search mechanism and the retrieval of administrative borders is carried out by the Nominatim API within [OSMnx](https://osmnx.readthedocs.io/).
+        integrated in leafmap. The city search mechanism and the retrieval of administrative borders is carried out by the [Nominatim API](https://nominatim.org) of OpenStreetMap.
         """)
 
     st.divider()

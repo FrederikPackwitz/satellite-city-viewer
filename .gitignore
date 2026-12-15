@@ -19,9 +19,6 @@ pip-delete-this-directory.txt
 .streamlit/runtime/
 .streamlit/secrets.toml
 
-# --- OSMnx API Local Request Cache ---
-cache/
-
 # --- macOS System Files ---
 .DS_Store
 .AppleDouble
@@ -36,3 +33,7 @@ cache/
 *.swp
 *.swo
 *~
+
+# --- Agent Rules ---
+CLAUDE.md
+AGENTS.md
