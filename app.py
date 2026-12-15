@@ -16,6 +16,8 @@ import urllib.parse
 # --- CUSTOM ENGINE LIBRARIES ---
 from utils import (
     DATA_CONFIG,
+    TILERS,
+    get_item_params,
     get_city_borders,
     get_satellite_images,
     get_auto_stretch_values
@@ -170,7 +172,7 @@ if city_name and data_source:
         city_geom = city_gdf.geometry.unary_union
 
         # get satellite imagery
-        items, timeline_data, next_overpass = get_satellite_images(config["catalog_url"], config["collection"], bbox, city_geom)
+        items, timeline_data, next_overpass = get_satellite_images(config, bbox, city_geom)
         
         if items:
 
@@ -202,68 +204,32 @@ if city_name and data_source:
 
             selected_item = image_options[selected_date]
 
-            # construct URL of selected item
-            item_url = f"{config['catalog_url']}/collections/{config['collection']}/items/{selected_item.id}"
-
             # fetch min/max values
-            auto_min, auto_max = get_auto_stretch_values(
-                config["catalog_url"],
-                config["collection"],
-                selected_item.id,
-                item_url, 
-                config["assets"],
-                bbox
-            )
+            auto_min, auto_max = get_auto_stretch_values(config, selected_item.id, bbox)
 
-            # scale thermal data
-            if "landsat" in config["collection"]:
-                celsius_min = (auto_min * 0.00341802) + 149.0 - 273.15
-                celsius_max = (auto_max * 0.00341802) + 149.0 - 273.15
-            else:
-                # fallback for sentinel
-                celsius_min = auto_min
-                celsius_max = auto_max
+            # construct TiTiler URL parameters
+            params = get_item_params(config, selected_item.id)
 
-            # construct TiTiler URL manually
-            if "planetarycomputer" in config["catalog_url"]:
-                titiler_base = "https://planetarycomputer.microsoft.com/api/data/v1/item/tiles/WebMercatorQuad/{z}/{x}/{y}"
-                params = [
-                    f"collection={config['collection']}",
-                    f"item={selected_item.id}"
-                ]
-            else:
-                titiler_base = "https://titiler.xyz/stac/tiles/WebMercatorQuad/{z}/{x}/{y}"
-                encoded_url = urllib.parse.quote(item_url, safe="")
-                params = [
-                    f"url={encoded_url}"
-                ]
+            # apply fixed stretch from config if given, otherwise dynamic stretch
+            params["rescale"] = config["rescale"] or f"{auto_min},{auto_max}"
+            if config["color_formula"]:
+                params["color_formula"] = config["color_formula"]
 
-            # Apply appropriate stretching (rescale)
-            if "sentinel-2" in config["collection"].lower():
-                # tighter stretch to increase base contrast (0 to 20% reflectance)
-                params.append("rescale=1100,3500")
-                # apply stronger gamma and boost the saturation by 20%
-                params.append("color_formula=gamma RGB 1.3 saturation 1.2")
-            else:
-                # dynamic stretch for thermal and radar data
-                params.append(f"rescale={auto_min},{auto_max}")
-
-            # add assets properly (TiTiler expects repeated parameters for lists, not commas)
-            for asset in config["assets"]:
-                params.append(f"assets={asset}")
+            # add assets (TiTiler expects repeated parameters for lists, which doseq handles)
+            params["assets"] = config["assets"]
 
             # add colormap if specified in the configuration
             if len(config["assets"]) == 1 and config.get("colormap"):
-                params.append(f"colormap_name={config['colormap']}")
+                params["colormap_name"] = config["colormap"]
 
             # build final URL
-            tile_url = f"{titiler_base}?{'&'.join(params)}"
+            tile_url = f"{TILERS[config['tiler']]['tiles']}?{urllib.parse.urlencode(params, doseq=True)}"
 
             # add layer using the core tile rendering function
             m.add_tile_layer(
                 url=tile_url,
                 name=f"{data_source}: {selected_date}",
-                attribution="Data: ESA/USGS, Tiles: TiTiler"
+                attribution=config["attribution"]
             )
 
             # --- City Borders ---
@@ -445,13 +411,18 @@ if city_name and data_source:
 
             # --- TEMPERATURE SCALE ---
             
-            # display temperature scale when thermal imagery selected
-            if "landsat" in config["collection"] and config.get("colormap"): 
+            # display value scale when the data source defines a legend
+            legend = config.get("legend")
+            if legend and config.get("colormap"):
 
-                st.subheader("Temperature Scale")
-                
-                legend_label = "Surface Temperature (°C)" if "landsat" in config["collection"] else "Value"
+                st.subheader(legend["title"])
+
+                legend_label = legend["label"]
                 cmap_name = config["colormap"]
+
+                # convert stretch values (DN) to physical units
+                celsius_min = auto_min * legend["scale"] + legend["offset"]
+                celsius_max = auto_max * legend["scale"] + legend["offset"]
                 
                 # mathematically extract the colors from the Matplotlib colormap
                 cmap = plt.get_cmap(cmap_name)

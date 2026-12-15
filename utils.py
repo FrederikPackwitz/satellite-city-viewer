@@ -18,28 +18,76 @@ import streamlit as st
 # --- TYPE HINTING ---
 from typing import Tuple, List, Dict, Union, Optional, Any
 
+# tile servers used for rendering and statistics
+TILERS = {
+    "titiler": {
+        "tiles": "https://titiler.xyz/stac/tiles/WebMercatorQuad/{z}/{x}/{y}",
+        "statistics": "https://titiler.xyz/stac/statistics"
+    },
+    "planetary": {
+        "tiles": "https://planetarycomputer.microsoft.com/api/data/v1/item/tiles/WebMercatorQuad/{z}/{x}/{y}",
+        "statistics": "https://planetarycomputer.microsoft.com/api/data/v1/item/statistics"
+    }
+}
+
 # configuration dictionary
 DATA_CONFIG = {
     "Sentinel-2 (visual)": {
         "catalog_url": "https://earth-search.aws.element84.com/v1",
         "collection": "sentinel-2-c1-l2a",
         "assets": ["red", "green", "blue"],
-        "colormap": None
+        "colormap": None,
+        "tiler": "titiler",
+        "max_global_cloud": 60,                                 # None = no global cloud query
+        "cloud_mask": {"asset": "scl", "classes": [8, 9, 10]},  # None = no local cloud filter
+        "repeat_cycle_days": 5,
+        "rescale": "1100,3500",                                 # None = auto stretch
+        "color_formula": "gamma RGB 1.3 saturation 1.2",
+        "stretch_fallback": (0, 3000),
+        "legend": None,
+        "attribution": "Data: ESA Copernicus, Tiles: TiTiler"
     },
     "Sentinel-1 (radar)": {
         "catalog_url": "https://earth-search.aws.element84.com/v1",
         "collection": "sentinel-1-grd",
         "assets": ["vv"],
-        "colormap": "gray"
+        "colormap": "gray",
+        "tiler": "titiler",
+        "max_global_cloud": None,
+        "cloud_mask": None,
+        "repeat_cycle_days": 12,
+        "rescale": None,
+        "color_formula": None,
+        "stretch_fallback": (0, 3000),
+        "legend": None,
+        "attribution": "Data: ESA Copernicus, Tiles: TiTiler"
     },
     "Landsat 8-9 (thermal)": {
         "catalog_url": "https://planetarycomputer.microsoft.com/api/stac/v1",
         "collection": "landsat-c2-l2",
         "assets": ["lwir11"],
-        "colormap": "magma" 
+        "colormap": "magma",
+        "tiler": "planetary",
+        "max_global_cloud": 60,
+        # bit 1: dilated cloud, bit 2: cirrus, bit 3: cloud, bit 4: cloud shadow -> 0b11110 = 30
+        "cloud_mask": {"asset": "qa_pixel", "bitmask": 30},
+        "repeat_cycle_days": 8,
+        "rescale": None,
+        "color_formula": None,
+        "stretch_fallback": (35000, 45000),
+        # DN -> °C: DN * scale + offset
+        "legend": {"title": "Temperature Scale", "label": "Surface Temperature (°C)", "scale": 0.00341802, "offset": 149.0 - 273.15},
+        "attribution": "Data: USGS/NASA, Tiles: Microsoft Planetary Computer"
     }
 }
-    
+
+# function for building the item-specific query parameters of the tile server
+def get_item_params(config: Dict[str, Any], item_id: str) -> Dict[str, str]:
+    if config["tiler"] == "planetary":
+        return {"collection": config["collection"], "item": item_id}
+    item_url = f"{config['catalog_url']}/collections/{config['collection']}/items/{item_id}"
+    return {"url": item_url}
+
 # function for getting city borders as GeoDataFrame
 @st.cache_data(show_spinner="Retrieving city borders...")
 def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float], bool]:
@@ -102,32 +150,31 @@ def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float], boo
 # function for listing available satellite imagery
 @st.cache_data(show_spinner="Retrieving satellite data...")
 def get_satellite_images(
-    catalog_url: str, 
-    collection_id: str, 
-    bbox: List[float], 
+    config: Dict[str, Any],
+    bbox: List[float],
     _city_geom: BaseGeometry
     ) -> List[Any]:
-    
+
     # get the time range
     end_date = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     start_date = end_date - timedelta(days=180)
     time_range = f"{start_date.strftime('%Y-%m-%d')}/{end_date.strftime('%Y-%m-%d')}"
     
     # open catalog
-    catalog = Client.open(catalog_url)
+    catalog = Client.open(config["catalog_url"])
 
     # set up base search parameters
     search_params = {
-        "collections": [collection_id], 
+        "collections": [config["collection"]],
         "bbox": bbox,
         "datetime": time_range,
         "sortby": [{"field": "properties.datetime", "direction": "desc"}],
         "max_items": 50
     }
 
-    # only apply the cloud cover query if the collection is not Sentinel-1
-    if "sentinel-1" not in collection_id.lower():
-        search_params["query"] = {"eo:cloud_cover": {"lt": 60}}
+    # only apply the cloud cover query if the data source is affected by clouds
+    if config["max_global_cloud"] is not None:
+        search_params["query"] = {"eo:cloud_cover": {"lt": config["max_global_cloud"]}}
 
     # search catalogue
     search = catalog.search(**search_params)
@@ -205,9 +252,8 @@ def get_satellite_images(
     def evaluate_cloud_cover(item):
         # inject context into background thread
         add_script_run_ctx(ctx=ctx)
-        
-        item_url = f"{catalog_url}/collections/{collection_id}/items/{item.id}"
-        return get_local_cloud_cover(catalog_url, collection_id, item.id, item_url, bbox, _session=http_session)
+
+        return get_local_cloud_cover(config, item.id, bbox, _session=http_session)
 
     # use ThreadPoolExecutor to make multiple HTTP requests simultaneously
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
@@ -224,13 +270,13 @@ def get_satellite_images(
         is_valid = False
         status = "Evaluated"
 
-        # automatically accept all SAR imagery (it penetrates clouds)
-        if "sentinel-1" in collection_id.lower():
+        # automatically accept data sources without cloud mask (e.g. SAR penetrates clouds)
+        if config["cloud_mask"] is None:
             is_valid = True
             status = "Valid"
 
-        # only accept local cloud cover <20% for sentinel-2 and landsat
-        elif ("sentinel-2" in collection_id.lower() or "landsat" in collection_id.lower()) and local_cloud_pct is not None:
+        # only accept local cloud cover <20%
+        elif local_cloud_pct is not None:
             if local_cloud_pct < 20: 
                 is_valid = True
                 status = "Valid"
@@ -260,15 +306,8 @@ def get_satellite_images(
     # --- PREDICT NEXT SATELLITE OVERPASS ---
 
     if items:
-        # Define the exact repeat cycle constant based on the satellite constellation
-        if "sentinel-2" in collection_id.lower():
-            repeat_cycle = timedelta(days=5)
-        elif "sentinel-1" in collection_id.lower():
-            repeat_cycle = timedelta(days=12) 
-        elif "landsat" in collection_id.lower():
-            repeat_cycle = timedelta(days=8)
-        else:
-            repeat_cycle = timedelta(days=16) # Global fallback
+        # repeat cycle of the satellite constellation
+        repeat_cycle = timedelta(days=config["repeat_cycle_days"])
 
         future_passes = []
         now = datetime.now(timezone.utc)
@@ -301,33 +340,25 @@ def get_satellite_images(
 
 # funtion for filtering for the cloud cover over the city
 def get_local_cloud_cover(
-    catalog_url: str, 
-    collection_id: str, 
-    item_id: str, 
-    item_url:str, 
-    bbox: List[float], 
+    config: Dict[str, Any],
+    item_id: str,
+    bbox: List[float],
     _session: Union[requests.Session, Any] = requests
     ) -> Optional[float]:
-    
+
     try:
-        # determine target asset based on satellite platform
-        if "sentinel-2" in collection_id.lower():
-            target_asset = "scl"
-        elif "landsat" in collection_id.lower():
-            target_asset = "qa_pixel"
-        else:
-            return None # skip Sentinel-1 as SAR is not affected by clouds
-            
+        # skip data sources without cloud mask (e.g. SAR is not affected by clouds)
+        cloud_mask = config["cloud_mask"]
+        if cloud_mask is None:
+            return None
+
+        target_asset = cloud_mask["asset"]
         bbox_str = f"{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}"
         base_params = {"assets": target_asset, "bbox": bbox_str, "categorical": "true", "max_size": 256}
 
-        if "planetarycomputer" in catalog_url:
-            endpoint = "https://planetarycomputer.microsoft.com/api/data/v1/item/statistics"
-            params = {**base_params, "collection": collection_id, "item": item_id}
-        else:
-            endpoint = "https://titiler.xyz/stac/statistics"
-            params = {**base_params, "url": item_url}
-            
+        endpoint = TILERS[config["tiler"]]["statistics"]
+        params = {**base_params, **get_item_params(config, item_id)}
+
         response = _session.get(endpoint, params=params, timeout=10)
         
         if response.status_code == 200:
@@ -340,23 +371,21 @@ def get_local_cloud_cover(
                 total_pixels = 0
                 cloud_pixels = 0
                 
-                # Sentinel-2 logic
-                if target_asset == "scl":
+                # classification layer logic (e.g. Sentinel-2 SCL)
+                if "classes" in cloud_mask:
                     valid_classes = [str(i) for i in range(12)]
                     cat_counts = {str(k): v for k, v in categories.items() if str(k) in valid_classes}
-                    if not cat_counts: 
+                    if not cat_counts:
                         return None
-                    
+
                     total_pixels = sum(cat_counts.values())
-                    cloud_pixels = cat_counts.get("8", 0) + cat_counts.get("9", 0) + cat_counts.get("10", 0)
+                    cloud_pixels = sum(cat_counts.get(str(c), 0) for c in cloud_mask["classes"])
                     return (cloud_pixels / total_pixels) * 100 if total_pixels > 0 else None
-                
-                # Landsat logic
-                elif target_asset == "qa_pixel":
-                    # bit 1: dilated cloud, bit 2: cirrus, bit 3: cloud, bit 4: cloud shadow
-                    # binary combination: 0b11110 -> decimal evaluation: 2 + 4 + 8 + 16 = 30
-                    cloud_bitmask = 30
-                    
+
+                # bitmask layer logic (e.g. Landsat QA_PIXEL)
+                elif "bitmask" in cloud_mask:
+                    cloud_bitmask = cloud_mask["bitmask"]
+
                     for pixel_val_str, count in categories.items():
                         try:
                             pixel_val = int(pixel_val_str)
@@ -390,29 +419,22 @@ def get_local_cloud_cover(
 # function for stretching histogram to ensure adequate brightness
 @st.cache_data(show_spinner="Adjusting lighting...")
 def get_auto_stretch_values(
-    catalog_url: str, 
-    collection_id: str, 
-    item_id: str, 
-    item_url: str, 
-    assets: List[str], 
+    config: Dict[str, Any],
+    item_id: str,
     bbox: List[float]
     ) -> Tuple[float, float]:
-    
+
     try:
-        target_asset = assets[0]
+        target_asset = config["assets"][0]
 
         # get bounding box as the area considered for the brighness adjustment
         bbox_str = f"{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}"
 
         base_params = {"assets": target_asset, "bbox": bbox_str, "nodata": 0, "max_size": 256}
 
-        if "planetarycomputer" in catalog_url:
-            stats_endpoint = "https://planetarycomputer.microsoft.com/api/data/v1/item/statistics"
-            params = {**base_params, "collection": collection_id, "item": item_id}
-        else:
-            stats_endpoint = "https://titiler.xyz/stac/statistics"
-            params = {**base_params, "url": item_url}
-            
+        stats_endpoint = TILERS[config["tiler"]]["statistics"]
+        params = {**base_params, **get_item_params(config, item_id)}
+
         response = requests.get(stats_endpoint, params=params, timeout=15)
         
         if response.status_code == 200:
@@ -436,10 +458,8 @@ def get_auto_stretch_values(
     except KeyError as e:
         st.warning(f"Unexpected data structure receivedin auto-stretch: missing key or index {e}")
     
-    # fallback for thermal data
-    if "landsat" in item_url.lower():
-        return 35000, 45000 
-    return 0, 3000
+    # fallback values of the data source
+    return config["stretch_fallback"]
 
 # test block to execute utils.py directly from the terminal
 if __name__ == "__main__":
