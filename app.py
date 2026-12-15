@@ -13,6 +13,8 @@ from timezonefinder import TimezoneFinder
 from zoneinfo import ZoneInfo
 # --- URL FORMATTING ---
 import urllib.parse
+# --- FILE PATHS ---
+from pathlib import Path
 # --- CUSTOM ENGINE LIBRARIES ---
 from utils import (
     DATA_CONFIG,
@@ -86,14 +88,25 @@ st.set_page_config(
 st.title("Satellite City Viewer")
 col1, col2, col3 = st.columns(3)
 
+# split README.md into sections by "## " headings so the sidebar text has a single source
+def load_readme_sections() -> dict:
+    sections = {"intro": ""}
+    heading = "intro"
+    for line in (Path(__file__).parent / "README.md").read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            heading = line[3:].strip()
+            sections[heading] = ""
+        elif not line.startswith("# "):
+            sections[heading] += line.rstrip() + "\n"
+    return sections
+
+readme = load_readme_sections()
+
 # add sidebar
 with st.sidebar:
-    st.markdown("""
-    # About this app:
-    This application enables you to comfortably view recent satellite imagery for a city of your choice. 
-    Currently RGB images from Sentinel-2, Synthetic Aperture Radar (SAR) images from Sentinel-1 and
-    Thermal Infrared images from Landsat 8 and 9 are available.
-    """)
+    st.markdown("# About this app:")
+    # only the first paragraph of the intro (skips the web app badge)
+    st.markdown(readme["intro"].strip().split("\n\n")[0])
 
     st.info("""          
     **How to use the app:**
@@ -102,25 +115,9 @@ with st.sidebar:
     3. choose your desired date in the menu box on the right
     """, icon=":material/info:")
             
-    with st.expander("How does the filtering work?"):       
-        st.markdown("""The purpose of this app is to only show satellite images that cover a given city sufficiently. 
-        Therefore only tiles that cover at least 80% of the city area are included.
-        Additionally only images where the overall cloud cover is less than 60% and the local cloud cover
-        within a bounding box around the city is less than 20%. 
-        This filter is only applied to the RGB and thermal infrared data as SAR passes through clouds.
-        """)
-
-    with st.expander("Where does the data come from?"):            
-        st.markdown("""All displayed data is acquired from  SpatioTemporal Asset Catalogs (STAC).
-        The images from Sentinel-1 and 2 are acquired from the [Earthsearch Catalog](https://element84.com/earth-search/) by Element84 
-        and the data from Landsat 8-9 is streamed using the API of [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com).
-        """)
-
-    with st.expander("How is the app built?"):          
-        st.markdown("""The base for this application is formed by the open source framework [Streamlit](https://streamlit.io) that makes building webapps from Python scripts possible.
-        Within this Streamlit page the geospatial visualisation is managed by the Python package [leafmap](https://leafmap.org), more specifically by the folium backend
-        integrated in leafmap. The city search mechanism and the retrieval of administrative borders is carried out by the [Nominatim API](https://nominatim.org) of OpenStreetMap.
-        """)
+    for heading in ["How does the filtering work?", "Where does the data come from?", "How is the app built?"]:
+        with st.expander(heading):
+            st.markdown(readme[heading])
 
     st.divider()
     st.markdown("""
@@ -138,19 +135,13 @@ with st.sidebar:
         color: #1e90ff !important;      /* Brightens to white on hover */
     }
     </style>
-                
-    <div class="gray-text">
-    <h2>References:</h2>
-    This application is built using open-source tools and public datasets. My thanks go to the following providers:
-
-    * **[OpenStreetMap (OSM):](https://www.openstreetmap.org/copyright)** All city boundaries and search functionalities are powered by OpenStreetMap. The data is licensed under the ODbL (Open Database License).
-    * **[leafmap:](https://leafmap.org)** The interactive web mapping capabilities and tile layer integrations are powered by the leafmap Python library developed by Qiusheng Wu.
-    * **[ESA (European Space Agency):](https://www.esa.int)** The Sentinel-1 SAR (Synthetic Aperture Radar) and Sentinel-2 MSI (MultiSpectral Instrument) satellite datasets are provided by the European Space Agency through the European Union's Copernicus Programme.
-    * **[USGS (United States Geological Survey):](https://www.usgs.gov)** The Thermal Infrared Sensor (TIRS) data from Landsat 8 and Landsat 9 is provided courtesy of the U.S. Geological Survey and NASA (National Aeronautics and Space Administration).
-
-    *Disclaimer: This application is provided "as-is" for educational and visualisation purposes.*
-    </div>
     """, unsafe_allow_html=True)
+
+    # blank lines around the README text let markdown render inside the HTML div
+    st.markdown(
+        f'<div class="gray-text">\n\n<h2>References:</h2>\n\n{readme[":books: References"]}\n</div>',
+        unsafe_allow_html=True
+    )
 
 # data selection
 data_source = col1.selectbox("Which data source?", options=list(DATA_CONFIG.keys()))
