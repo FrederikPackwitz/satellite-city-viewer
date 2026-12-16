@@ -121,9 +121,10 @@ def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float], boo
             "limit": 1, 
             "polygon_geojson": 1 
         }
-        headers = {"User-Agent": "SatelliteCityViewer/1.0"} 
-        
-        response = requests.get(url, params=params, headers=headers, timeout=5)
+        headers = {"User-Agent": "SatelliteCityViewer/1.0 (https://satellite-city-viewer.streamlit.app)"}
+
+        response = requests.get(url, params=params, headers=headers, timeout=10)
+        response.raise_for_status()
         data = response.json()
         
         if not data:
@@ -164,6 +165,10 @@ def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float], boo
         bbox = gdf.total_bounds.tolist() 
         return gdf, bbox, is_buffered
     
+    # re-raise request errors so st.cache_data does not cache the failure
+    except requests.RequestException:
+        raise
+
     # if the city cannot be found, catch the crash and return empty variables
     except Exception:
         return None, None, False
