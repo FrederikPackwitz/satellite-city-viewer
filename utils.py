@@ -357,8 +357,8 @@ def get_satellite_images(
     # close http session to free up system resources
     http_session.close()
 
-    # return the top 5 valid items for mapping and the timeline data
-    return filtered_items[:5], timeline_data, next_overpass
+    # return all valid items for mapping and the timeline data
+    return filtered_items, timeline_data, next_overpass
 
 # funtion for filtering for the cloud cover over the city
 def get_local_cloud_cover(

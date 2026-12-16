@@ -1,6 +1,7 @@
 # --- USER INTERFACE & MAPPING ---
 import streamlit as st
 import leafmap.foliumap as leafmap
+import folium
 # --- VISUALIZATION & MATH ---
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
@@ -53,6 +54,38 @@ st.markdown("""
             cursor: pointer !important;
         }
 
+        /* smoothly resize the columns when the compare date selector appears */
+        div[data-testid="stColumn"] {
+            transition: flex 0.4s ease, width 0.4s ease;
+        }
+
+        /* hide the compare date column (and its gap) as soon as the toggle is off, instead of after the rerun */
+        div[data-testid="stHorizontalBlock"]:has(.st-key-compare input:not(:checked)) > div[data-testid="stColumn"]:nth-child(4) {
+            display: none;
+        }
+
+        /* keep the "Compare with" label on one line and clip it while its column slides open */
+        div[data-testid="stHorizontalBlock"]:has(.st-key-compare) > div[data-testid="stColumn"]:nth-child(4) {
+            overflow: hidden;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.st-key-compare) > div[data-testid="stColumn"]:nth-child(4) [data-testid="stWidgetLabel"] * {
+            white-space: nowrap;
+        }
+
+        /* keep all columns in one row while they resize (narrow screens still stack) */
+        @media (min-width: 640px) {
+            div[data-testid="stHorizontalBlock"] {
+                flex-wrap: nowrap;
+            }
+
+            /* lock the compare toggle to the right edge with a fixed width, so only the other boxes resize */
+            div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:has(.st-key-compare) {
+                flex: 0 0 auto;
+                width: auto;
+                white-space: nowrap;
+            }
+        }
+
         /* iframe format */
         
         iframe {
@@ -86,7 +119,9 @@ st.set_page_config(
 )
 
 st.title("Satellite City Viewer")
-col1, col2, col3 = st.columns(3)
+# the column for the second date always exists (so the toggle never moves), but is collapsed while the toggle is off
+compare_width = 3 if st.session_state.get("compare") else 0.01
+col1, col2, col3, compare_col, col4 = st.columns([3, 3, 3, compare_width, 2], vertical_alignment="bottom")
 
 # split README.md into sections by "## " headings so the sidebar text has a single source
 def load_readme_sections() -> dict:
@@ -113,6 +148,7 @@ with st.sidebar:
     1. choose the data source in the left menu box
     2. type your desired city in the text box and confirm by pressing the Enter key
     3. choose your desired date in the menu box on the right
+    4. optionally switch on *Compare dates*, pick a second date and drag the slider on the map
     """, icon=":material/info:")
             
     for heading in ["How does the filtering work?", "Where does the data come from?", "How is the app built?"]:
@@ -193,35 +229,66 @@ if city_name and data_source:
                 index=0
             )
 
+            # before/after comparison with a second date
+            compare = col4.toggle("Compare dates", key="compare", disabled=len(options_list) < 2) and len(options_list) > 1
+            shown_dates = [selected_date]
+            if compare:
+                compare_options = [d for d in options_list if d != selected_date]
+                compare_date = compare_col.selectbox(
+                    "Compare with:",
+                    options=compare_options,
+                    format_func=format_date_display,
+                    index=len(compare_options) - 1
+                )
+                # older date on the left (before), newer on the right (after)
+                shown_dates = sorted([selected_date, compare_date])
+
+            shown_items = [image_options[d] for d in shown_dates]
             selected_item = image_options[selected_date]
 
-            # fetch min/max values
-            auto_min, auto_max = get_auto_stretch_values(config, selected_item.id, bbox)
+            # fetch min/max values (shared across both dates, so colours stay comparable)
+            stretch_values = [get_auto_stretch_values(config, item.id, bbox) for item in shown_items]
+            auto_min = min(v[0] for v in stretch_values)
+            auto_max = max(v[1] for v in stretch_values)
 
-            # construct TiTiler URL parameters
-            params = get_item_params(config, selected_item.id)
+            def build_tile_url(item_id):
+                # construct TiTiler URL parameters
+                params = get_item_params(config, item_id)
 
-            # apply fixed stretch from config if given, otherwise dynamic stretch
-            params["rescale"] = config["rescale"] or f"{auto_min},{auto_max}"
-            if config["color_formula"]:
-                params["color_formula"] = config["color_formula"]
+                # apply fixed stretch from config if given, otherwise dynamic stretch
+                params["rescale"] = config["rescale"] or f"{auto_min},{auto_max}"
+                if config["color_formula"]:
+                    params["color_formula"] = config["color_formula"]
 
-            # add assets (TiTiler expects repeated parameters for lists, which doseq handles)
-            params["assets"] = config["assets"]
+                # add assets (TiTiler expects repeated parameters for lists, which doseq handles)
+                params["assets"] = config["assets"]
 
-            # add colormap if specified in the configuration
-            if len(config["assets"]) == 1 and config.get("colormap"):
-                params["colormap_name"] = config["colormap"]
+                # add colormap if specified in the configuration
+                if len(config["assets"]) == 1 and config.get("colormap"):
+                    params["colormap_name"] = config["colormap"]
 
-            # build final URL
-            tile_url = f"{TILERS[config['tiler']]['tiles']}?{urllib.parse.urlencode(params, doseq=True)}"
+                # build final URL
+                return f"{TILERS[config['tiler']]['tiles']}?{urllib.parse.urlencode(params, doseq=True)}"
 
-            # add layer using the core tile rendering function
-            m.add_tile_layer(
-                url=tile_url,
-                name=f"{data_source}: {selected_date}",
-                attribution=config["attribution"]
-            )
+            if compare:
+                # swipe map: one tile layer per side, separated by a draggable vertical slider
+                before_layer, after_layer = [
+                    folium.TileLayer(
+                        tiles=build_tile_url(item.id),
+                        attr=config["attribution"],
+                        name=f"{data_source}: {date}",
+                        overlay=True
+                    )
+                    for item, date in zip(shown_items, shown_dates)
+                ]
+                m.split_map(left_layer=before_layer, right_layer=after_layer)
+            else:
+                # add layer using the core tile rendering function
+                m.add_tile_layer(
+                    url=build_tile_url(selected_item.id),
+                    name=f"{data_source}: {selected_date}",
+                    attribution=config["attribution"]
+                )
 
             # --- City Borders ---
 
@@ -326,32 +393,75 @@ if city_name and data_source:
             </script>
             """
 
+            # attach the date labels to the slider divider, so that they move with it
+            if compare:
+                map_html += f"""
+                <style>
+                    .sbs-label {{
+                        position: absolute;
+                        top: 12px;
+                        padding: 4px 10px;
+                        background: white;
+                        border-radius: 6px;
+                        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+                        font: 600 13px sans-serif;
+                        color: #333;
+                        white-space: nowrap;
+                    }}
+                </style>
+                <script>
+                    function addSliderLabels() {{
+                        var divider = document.querySelector('.leaflet-sbs-divider');
+                        if (!divider) {{
+                            setTimeout(addSliderLabels, 50);
+                            return;
+                        }}
+                        divider.insertAdjacentHTML('beforeend',
+                            '<div class="sbs-label" style="right: 12px;">{format_date_display(shown_dates[0])}</div>' +
+                            '<div class="sbs-label" style="left: 12px;">{format_date_display(shown_dates[1])}</div>'
+                        );
+                    }}
+                    addSliderLabels();
+                </script>
+                """
+
             # display map
             st.iframe(map_html, height=700)
 
-            # read out UTC
-            utc_time_str = selected_item.properties["datetime"]
-            utc_dt = datetime.fromisoformat(utc_time_str.replace("Z", "+00:00"))
-            
             # initialise timezone finder and locate timezone string for specific coordinates
             tf = TimezoneFinder()
             tz_string = tf.timezone_at(lng=center_lon, lat=center_lat)
-            
-            # convert UTC to the local timezone
-            if tz_string:
-                local_dt = utc_dt.astimezone(ZoneInfo(tz_string))
-                local_display = local_dt.strftime("%d-%m-%Y %H:%M")
-            else:
-                tz_string = "Unknown"
-                local_display = "N/A"
 
-            utc_display = utc_dt.strftime("%d-%m-%Y %H:%M")
-
-            # display times
             st.subheader("Image Acquisition Time")
-            col1, col2 = st.columns(2)
-            col1.metric("UTC (Universal Time Coordinated)", utc_display)
-            col2.metric(f"Local Time ({tz_string})", local_display)
+            time_cols = st.columns(2) if compare else None
+
+            for i, item in enumerate(shown_items):
+                # read out UTC
+                utc_time_str = item.properties["datetime"]
+                utc_dt = datetime.fromisoformat(utc_time_str.replace("Z", "+00:00"))
+
+                # convert UTC to the local timezone
+                if tz_string:
+                    local_dt = utc_dt.astimezone(ZoneInfo(tz_string))
+                    local_display = local_dt.strftime("%d-%m-%Y %H:%M")
+                else:
+                    local_display = "N/A"
+
+                utc_display = utc_dt.strftime("%d-%m-%Y %H:%M")
+
+                utc_label = "UTC (Universal Time Coordinated)"
+                local_label = f"Local Time ({tz_string or 'Unknown'})"
+
+                # display times: before/after stacked in two columns, single image side by side
+                if compare:
+                    with time_cols[i]:
+                        st.markdown(f"##### {['Before', 'After'][i]}")
+                        st.metric(utc_label, utc_display)
+                        st.metric(local_label, local_display)
+                else:
+                    col1, col2 = st.columns(2)
+                    col1.metric(utc_label, utc_display)
+                    col2.metric(local_label, local_display)
 
             # --- OVERPASS TIMELINE ---
             
@@ -365,9 +475,13 @@ if city_name and data_source:
                 lambda x: f"{x}%" if pd.notnull(x) else "N/A"
             )
             
+            # highlight the dates currently displayed on the map
+            is_shown = (df["Status"] == "Valid") & df["Date"].apply(lambda d: d.strftime("%Y-%m-%d")).isin(shown_dates)
+            df.loc[is_shown, "Status"] = "Shown on Map"
+
             # map statuses to distinct colors
-            domain = ["Valid", "Filtered (Low Area Coverage)", "Filtered (High Cloud Cover)", "Next Predicted Overpass"]
-            range_ = ["#1f77b4", "#d3d3d3", "#a9a9a9", "#ff7f0e"] # Blue, light grey, dark grey, orange
+            domain = ["Shown on Map", "Valid", "Filtered (Low Area Coverage)", "Filtered (High Cloud Cover)", "Next Predicted Overpass"]
+            range_ = ["#2ca02c", "#1f77b4", "#d3d3d3", "#a9a9a9", "#ff7f0e"] # Green, blue, light grey, dark grey, orange
             
             # build the interactive chart
             chart = alt.Chart(df).mark_tick(
