@@ -54,6 +54,12 @@ st.markdown("""
             cursor: pointer !important;
         }
 
+        /* black legend and axis label text in light mode, white in dark mode */
+        .vega-embed .role-legend text,
+        .vega-embed .role-axis-label text {
+            fill: light-dark(#000, #fff);
+        }
+
         /* smoothly resize the columns when the compare date selector appears */
         div[data-testid="stColumn"] {
             transition: flex 0.4s ease, width 0.4s ease;
@@ -524,7 +530,8 @@ if city_name and data_source:
             ).encode(
                 x=alt.X(
                     'Date:T', 
-                    title='Timeline (Last 6 Months)',
+                    title=None,
+                    scale=alt.Scale(range=[20, {"expr": "width - 20"}]),
                     axis=alt.Axis(
                         offset=15, 
                         labelPadding=5,
@@ -538,8 +545,13 @@ if city_name and data_source:
                     scale=alt.Scale(domain=domain, range=range_), 
                     legend=alt.Legend(
                         title="Overpass Status", 
+                        titleFontSize=20,
+                        titleFontWeight=600,
                         orient="bottom",
-                        labelLimit=0
+                        labelLimit=0,
+                        fillColor="rgba(128, 128, 128, 0.07)",
+                        cornerRadius=10,
+                        padding=12
                     )
                 ),
                 tooltip=['Date:T', 'Status:N', 'Cloud Cover (%):N']
