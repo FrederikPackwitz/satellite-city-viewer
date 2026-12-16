@@ -40,7 +40,7 @@ DATA_CONFIG = {
         "tiler": "titiler",
         "max_global_cloud": 60,                                 # None = no global cloud query
         "cloud_mask": {"asset": "scl", "classes": [8, 9, 10]},  # None = no local cloud filter
-        "repeat_cycle_days": 5,
+        "repeat_cycle_days": 10,                                # per satellite, not constellation
         "rescale": "1100,3500",                                 # None = auto stretch
         "color_formula": "gamma RGB 1.3 saturation 1.2",
         "stretch_fallback": (0, 3000),
@@ -71,7 +71,7 @@ DATA_CONFIG = {
         "max_global_cloud": 60,
         # bit 1: dilated cloud, bit 2: cirrus, bit 3: cloud, bit 4: cloud shadow -> 0b11110 = 30
         "cloud_mask": {"asset": "qa_pixel", "bitmask": 30},
-        "repeat_cycle_days": 8,
+        "repeat_cycle_days": 16,
         "rescale": None,
         "color_formula": None,
         "stretch_fallback": (35000, 45000),
@@ -169,7 +169,7 @@ def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float], boo
         return None, None, False
 
 # function for listing available satellite imagery
-@st.cache_data(show_spinner="Retrieving satellite data...")
+@st.cache_data(show_spinner="Retrieving satellite data...", ttl="6h")
 def get_satellite_images(
     config: Dict[str, Any],
     bbox: List[float],
@@ -190,7 +190,7 @@ def get_satellite_images(
         "bbox": bbox,
         "datetime": time_range,
         "sortby": [{"field": "properties.datetime", "direction": "desc"}],
-        "max_items": 50
+        "max_items": 200
     }
 
     # only apply the cloud cover query if the data source is affected by clouds
