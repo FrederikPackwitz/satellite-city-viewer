@@ -311,6 +311,17 @@ if city_name and data_source:
             # export raw HTML
             map_html = m.to_html()
 
+            # hide the map from the very first paint, so that it can fade in smoothly once it is ready
+            map_html = map_html.replace(
+                "<head>",
+                """<head><style>
+                    html, body { background: #fff; }
+                    .leaflet-container { opacity: 0; transition: opacity 0.6s ease; }
+                    .leaflet-container.map-ready { opacity: 1; }
+                </style>""",
+                1
+            )
+
             # sanitize the city name to use it as a memory key
             city_key = urllib.parse.quote(city_name)
 
@@ -348,6 +359,28 @@ if city_name and data_source:
                             var state = JSON.parse(savedState);
                             mapInstance.setView([state.lat, state.lng], state.zoom, {{animate: false}});
                         }}
+
+                        // fade the map in once the saved view is applied and the visible tiles have loaded
+                        function revealMap() {{
+                            mapInstance.getContainer().classList.add('map-ready');
+                        }}
+                        var loadingLayers = [];
+                        mapInstance.eachLayer(function(layer) {{
+                            if (layer instanceof L.GridLayer && layer.isLoading()) {{
+                                loadingLayers.push(layer);
+                            }}
+                        }});
+                        var remaining = loadingLayers.length;
+                        if (remaining === 0) {{
+                            revealMap();
+                        }}
+                        loadingLayers.forEach(function(layer) {{
+                            layer.once('load', function() {{
+                                if (--remaining === 0) revealMap();
+                            }});
+                        }});
+                        // never stay hidden if a tile server is slow
+                        setTimeout(revealMap, 1500);
 
                         // save state to the browser every time the user finishes panning or zooming
                         mapInstance.on('moveend zoomend', function() {{
