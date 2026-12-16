@@ -12,7 +12,7 @@ All displayed data is acquired from SpatioTemporal Asset Catalogs (STAC). The im
 
 ## How is the app built?
 The base for this application is formed by the open-source framework [Streamlit](https://streamlit.io), which makes building web apps from Python scripts possible. Within this Streamlit page, the geospatial visualisation is managed by the Python package [leafmap](https://leafmap.org) more specifically, by the folium backend integrated in leafmap. 
-The city search mechanism and the retrieval of administrative borders are carried out by the [Nominatim API](https://nominatim.org) of OpenStreetMap.
+The city suggestions while typing come from the [Photon API](https://photon.komoot.io) by Komoot (shown with the [streamlit-searchbox](https://github.com/m-wrzr/streamlit-searchbox) component), and the retrieval of administrative borders is carried out by the [Nominatim API](https://nominatim.org) of OpenStreetMap.
 
 ## How to contribute?
 Everybody is welcome to file issues, suggest changes or develop completely new features. I'm open for collaboration! :smile:
@@ -22,6 +22,7 @@ Everybody is welcome to file issues, suggest changes or develop completely new f
 This application is built using open-source tools and public datasets. My thanks go to the following providers:
 
 * **[OpenStreetMap (OSM):](https://www.openstreetmap.org/copyright)** All city boundaries and search functionalities are powered by OpenStreetMap. The data is licensed under the ODbL (Open Database License).
+* **[Photon by Komoot:](https://photon.komoot.io)** The search-as-you-type city suggestions are provided by the open-source Photon geocoder, based on OpenStreetMap data.
 * **[leafmap:](https://leafmap.org)** The interactive web mapping capabilities and tile layer integrations are powered by the leafmap Python library developed by Qiusheng Wu.
 * **[ESA (European Space Agency):](https://www.esa.int)** The Sentinel-1 SAR (Synthetic Aperture Radar) and Sentinel-2 MSI (MultiSpectral Instrument) satellite datasets are provided by the European Space Agency through the European Union's Copernicus Programme.
 * **[USGS (United States Geological Survey):](https://www.usgs.gov)** The Thermal Infrared Sensor (TIRS) data from Landsat 8 and Landsat 9 is provided courtesy of the U.S. Geological Survey and NASA (National Aeronautics and Space Administration).

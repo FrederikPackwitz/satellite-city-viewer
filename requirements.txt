@@ -1,4 +1,5 @@
 streamlit
+streamlit-searchbox
 leafmap
 folium
 matplotlib

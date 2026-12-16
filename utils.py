@@ -173,6 +173,36 @@ def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float], boo
     except Exception:
         return None, None, False
 
+# fetch up to 5 matching cities/towns/villages from Photon (Nominatim forbids autocomplete)
+@st.cache_data(show_spinner=False, ttl="1d")
+def fetch_city_suggestions(search_term: str) -> List[str]:
+    url = "https://photon.komoot.io/api/"
+    params = {"q": search_term, "limit": 5, "layer": "city", "lang": "en"}
+    headers = {"User-Agent": "SatelliteCityViewer/1.0 (https://satellite-city-viewer.streamlit.app)"}
+
+    response = requests.get(url, params=params, headers=headers, timeout=5)
+    response.raise_for_status()
+
+    labels = []
+    for feature in response.json()["features"]:
+        props = feature["properties"]
+        parts = list(dict.fromkeys(p for p in (props.get("name"), props.get("state"), props.get("country")) if p))
+        label = ", ".join(parts)
+        if label not in labels:
+            labels.append(label)
+    return labels
+
+# search function for the city searchbox: the typed text always comes first, so Enter searches exactly that
+def get_city_suggestions(search_term: str) -> List[str]:
+    if not search_term or len(search_term) < 2:
+        return []
+    try:
+        suggestions = fetch_city_suggestions(search_term)
+    # failed requests are not cached, so suggestions come back once Photon is reachable again
+    except (RequestException, KeyError):
+        suggestions = []
+    return [search_term] + [s for s in suggestions if s != search_term]
+
 # function for listing available satellite imagery
 @st.cache_data(show_spinner="Retrieving satellite data...", ttl="6h")
 def get_satellite_images(

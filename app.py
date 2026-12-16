@@ -2,6 +2,7 @@
 import streamlit as st
 import leafmap.foliumap as leafmap
 import folium
+from streamlit_searchbox import st_searchbox
 # --- VISUALIZATION & MATH ---
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
@@ -23,6 +24,7 @@ from utils import (
     TILERS,
     get_item_params,
     get_city_borders,
+    get_city_suggestions,
     get_satellite_images,
     get_auto_stretch_values
 )
@@ -93,8 +95,38 @@ st.markdown("""
             }
         }
 
+        /* keep the city searchbox at its collapsed height, so the opened list overlays the map instead of moving the layout */
+        div[data-testid="stElementContainer"]:has(iframe[title="streamlit_searchbox.searchbox"]) {
+            height: 68px !important;
+            position: relative;
+            /* keep Streamlit's loading skeleton at the bottom, aligned with the other boxes */
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+            overflow: visible;
+            z-index: 10;
+        }
+        /* no height transition: react-select would scroll its menu into view inside the still small iframe (box jumps) */
+        iframe[title="streamlit_searchbox.searchbox"] {
+            position: absolute;
+            top: 28px;
+            left: 0;
+            width: 100%;
+        }
+        /* the searchbox's own label can't be styled inside its iframe, so draw it like a Streamlit widget label */
+        div[data-testid="stElementContainer"]:has(iframe[title="streamlit_searchbox.searchbox"])::before {
+            content: "Which city?";
+            position: absolute;
+            top: 0;
+            height: 1.5rem;
+            display: flex;
+            align-items: center;
+            font-size: 0.875rem;
+            line-height: 1.6;
+        }
+
         /* iframe format */
-        
+
         iframe {
             border-radius: 8px;      /* rounds the map edges slightly */
         }
@@ -153,7 +185,7 @@ with st.sidebar:
     st.info("""          
     **How to use the app:**
     1. choose the data source in the left menu box
-    2. type your desired city in the text box and confirm by pressing the Enter key
+    2. type your desired city in the search box and pick a suggestion (or press Enter to search exactly what you typed)
     3. choose your desired date in the menu box on the right
     4. optionally switch on *Compare dates*, pick a second date and drag the slider on the map
     """, icon=":material/info:")
@@ -191,7 +223,26 @@ data_source = col1.selectbox("Which data source?", options=list(DATA_CONFIG.keys
 config = DATA_CONFIG[data_source]
 
 # city selection
-city_name = col2.text_input("Which city?", value="Darmstadt, Germany")
+# fragment: typing only reruns the searchbox, a selection or reset reruns the whole app
+@st.fragment
+def city_searchbox():
+    st_searchbox(
+        get_city_suggestions,
+        placeholder="Type a city ...",
+        default="Darmstadt, Germany",
+        default_searchterm="Darmstadt, Germany",
+        debounce=300,
+        edit_after_submit="option",
+        style_overrides={"searchbox": {"control": {"borderRadius": "0.5rem", "minHeight": "40px"},"menuList": {"borderRadius": "0.5rem"}}},
+        rerun_scope="fragment",
+        submit_function=lambda _: st.rerun(),
+        reset_function=st.rerun,
+        key="city_search",
+    )
+
+with col2:
+    city_searchbox()
+city_name = st.session_state["city_search"]["result"]
 
 # run script when new city is selected
 if city_name and data_source:
