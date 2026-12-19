@@ -360,6 +360,9 @@ if city_name and data_source:
 
                 # add assets (TiTiler expects repeated parameters for lists, which doseq handles)
                 params["assets"] = config["assets"]
+                if config["expression"]:
+                    params["expression"] = config["expression"]
+                    params["asset_as_band"] = "true"
 
                 # add colormap if specified in the configuration
                 if len(config["assets"]) == 1 and config.get("colormap"):

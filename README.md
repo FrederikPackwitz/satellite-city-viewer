@@ -8,7 +8,7 @@ The purpose of this app is to only show satellite images that cover a given city
 Additionally, only images where the overall cloud cover is less than 60% and the local cloud cover within a bounding box around the city is less than 20% are used. This filter is only applied to the RGB and thermal infrared data, as SAR passes through clouds. In the thermal infrared images, the remaining clouds and cloud shadows are replaced by the true color image of the same Landsat scene, so they can't be mistaken for cold ground.
 
 ## Where does the data come from?
-All displayed data is acquired from SpatioTemporal Asset Catalogs (STAC). The images from Sentinel-1 and 2 are acquired from the [Earthsearch Catalog](https://element84.com/earth-search/) by Element84, and the data from Landsat 8-9 is streamed using the API of the [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com).
+All displayed data is acquired from SpatioTemporal Asset Catalogs (STAC). The images from Sentinel-2 are acquired from the [Earthsearch Catalog](https://element84.com/earth-search/) by Element84, and the terrain-corrected Sentinel-1 data (RTC) and the data from Landsat 8-9 are streamed using the API of the [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com).
 
 ## How is the app built?
 The base for this application is formed by the open-source framework [Streamlit](https://streamlit.io), which makes building web apps from Python scripts possible. Within this Streamlit page, the geospatial visualisation is managed by the Python package [leafmap](https://leafmap.org) more specifically, by the folium backend integrated in leafmap. 

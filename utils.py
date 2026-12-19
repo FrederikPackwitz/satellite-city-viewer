@@ -48,25 +48,30 @@ DATA_CONFIG = {
         "repeat_cycle_days": 10,                                # per satellite, not constellation
         "rescale": "1100,3500",                                 # None = auto stretch
         "color_formula": "gamma RGB 1.3 saturation 1.2",
+        "expression": None,                                     # None = assets shown as they are
+        "nodata": 0,
         "stretch_fallback": (0, 3000),
         "legend": None,
         "attribution": "Data: ESA Copernicus, Tiles: TiTiler"
     },
     "Sentinel-1 (radar)": {
-        "catalog_url": "https://earth-search.aws.element84.com/v1",
-        "collection": "sentinel-1-grd",
+        "catalog_url": "https://planetarycomputer.microsoft.com/api/stac/v1",
+        "collection": "sentinel-1-rtc",
         "assets": ["vv"],
         "colormap": "gray",
-        "tiler": "titiler",
+        "tiler": "planetary",
         "max_global_cloud": None,
         "cloud_mask": None,
         "cloud_fill": None,
         "repeat_cycle_days": 12,
         "rescale": None,
         "color_formula": None,
-        "stretch_fallback": (0, 3000),
+        # linear gamma0 backscatter -> decibels (offset avoids log10(0))
+        "expression": "10*log10(vv+0.0001)",
+        "nodata": -32768,
+        "stretch_fallback": (-25, 5),
         "legend": None,
-        "attribution": "Data: ESA Copernicus, Tiles: TiTiler"
+        "attribution": "Data: ESA Copernicus (RTC by Catalyst), Tiles: Microsoft Planetary Computer"
     },
     "Landsat 8-9 (thermal)": {
         "catalog_url": "https://planetarycomputer.microsoft.com/api/stac/v1",
@@ -82,6 +87,8 @@ DATA_CONFIG = {
         "repeat_cycle_days": 16,
         "rescale": None,
         "color_formula": None,
+        "expression": None,
+        "nodata": 0,
         "stretch_fallback": (35000, 45000),
         # DN -> °C: DN * scale + offset
         "legend": {"title": "Temperature Scale", "label": "Surface Temperature (°C)", "scale": 0.00341802, "offset": 149.0 - 273.15},
@@ -487,7 +494,10 @@ def get_auto_stretch_values(
             return config["stretch_fallback"]
 
         # bounding box is the area considered for the brighness adjustment
-        stats = get_area_statistics(config, item_id, config["assets"][0], bbox, {"nodata": 0}, timeout=15)
+        extra_params = {"nodata": config["nodata"]}
+        if config["expression"]:
+            extra_params.update({"expression": config["expression"], "asset_as_band": "true"})
+        stats = get_area_statistics(config, item_id, config["assets"][0], bbox, extra_params, timeout=15)
 
         if stats:
             return stats["percentile_2"], stats["percentile_98"]
