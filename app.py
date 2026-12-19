@@ -268,7 +268,10 @@ def city_searchbox():
         default=current_city,
         debounce=300,
         edit_after_submit="option",
-        style_overrides={"searchbox": {"control": {"borderRadius": "0.5rem", "minHeight": "40px"},"menuList": {"borderRadius": "0.5rem"},
+        # the nested selector hides the "No options" menu, so it only opens once there are suggestions
+        style_overrides={"searchbox": {"control": {"borderRadius": "0.5rem", "minHeight": "40px",
+                                                   "& + div[class*='-menu']:not(:has([id*='-option-']))": {"display": "none"}},
+                                       "menuList": {"borderRadius": "0.5rem"},
                                        "placeholder": {"whiteSpace": "nowrap", "overflow": "hidden", "textOverflow": "ellipsis"}}},
         rerun_scope="fragment",
         submit_function=lambda _: st.rerun(),
