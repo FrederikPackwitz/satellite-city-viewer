@@ -71,12 +71,14 @@ st.markdown("""
 
         /* smoothly resize the columns when the compare date selector appears */
         div[data-testid="stColumn"] {
-            transition: flex 0.4s ease, width 0.4s ease;
+            transition: flex 0.4s ease, width 0.4s ease, margin-left 0.4s ease;
         }
 
-        /* hide the compare date column (and its gap) as soon as the toggle is off, instead of after the rerun */
-        div[data-testid="stHorizontalBlock"]:has(.st-key-compare input:not(:checked)) > div[data-testid="stColumn"]:nth-child(4) {
-            display: none;
+        /* hide the compare date column on narrow (stacked) screens while the toggle is off */
+        @media (max-width: 639px) {
+            div[data-testid="stHorizontalBlock"]:has(.st-key-compare input:not(:checked)) > div[data-testid="stColumn"]:nth-child(4) {
+                display: none;
+            }
         }
 
         /* keep the "Compare with" label on one line and clip it while its column slides open */
@@ -98,6 +100,12 @@ st.markdown("""
                 flex: 0 0 auto;
                 width: auto;
                 white-space: nowrap;
+            }
+
+            /* collapse the compare date column (and its gap) directly on the toggle state, so it slides as soon as it is clicked */
+            div[data-testid="stHorizontalBlock"]:has(.st-key-compare input:not(:checked)) > div[data-testid="stColumn"]:nth-child(4) {
+                flex: 0 0 0px;
+                margin-left: -1rem;
             }
         }
 
@@ -164,9 +172,8 @@ st.set_page_config(
 )
 
 st.title("Satellite City Viewer")
-# the column for the second date always exists (so the toggle never moves), but is collapsed while the toggle is off
-compare_width = 3 if st.session_state.get("compare") else 0.01
-col1, col2, col3, compare_col, col4 = st.columns([3, 3, 3, compare_width, 2], vertical_alignment="bottom")
+# the column for the second date always exists (so the toggle never moves), but is collapsed by CSS while the toggle is off
+col1, col2, col3, compare_col, col4 = st.columns([3, 3, 3, 3, 2], vertical_alignment="bottom")
 
 # split README.md into sections by "## " headings so the sidebar text has a single source
 def load_readme_sections() -> dict:
