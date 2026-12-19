@@ -253,18 +253,19 @@ config = DATA_CONFIG[data_source]
 # fragment: typing only reruns the searchbox, a selection or reset reruns the whole app
 @st.fragment
 def city_searchbox():
-    # Darmstadt only on first load; clearing (X) empties the box but keeps the current city on the map
-    first_load = "city_search" not in st.session_state
+    # Darmstadt is a greyed-out placeholder on first load, so clicking in the empty box starts a new search
+    current_city = st.session_state.get("city_search", {}).get("result", "Darmstadt, Germany")
     st_searchbox(
         get_city_suggestions,
-        placeholder="City ...",
-        default="Darmstadt, Germany" if first_load else st.session_state["city_search"]["result"],
-        default_searchterm="Darmstadt, Germany" if first_load else "",
+        placeholder="Type city..." if st.session_state.get("city_cleared") else current_city,
+        default=current_city,
         debounce=300,
         edit_after_submit="option",
-        style_overrides={"searchbox": {"control": {"borderRadius": "0.5rem", "minHeight": "40px"},"menuList": {"borderRadius": "0.5rem"}}},
+        style_overrides={"searchbox": {"control": {"borderRadius": "0.5rem", "minHeight": "40px"},"menuList": {"borderRadius": "0.5rem"},
+                                       "placeholder": {"whiteSpace": "nowrap", "overflow": "hidden", "textOverflow": "ellipsis"}}},
         rerun_scope="fragment",
         submit_function=lambda _: st.rerun(),
+        reset_function=lambda: st.session_state.update(city_cleared=True),
         key="city_search",
     )
 
