@@ -436,6 +436,8 @@ if city_name and data_source:
                     html, body { background: #fff; }
                     .leaflet-container { opacity: 0; transition: opacity 0.6s ease; }
                     .leaflet-container.map-ready { opacity: 1; }
+                    /* without href the control symbols count as text, so fast clicks would select them */
+                    .leaflet-control a, .leaflet-bar a { user-select: none; -webkit-user-select: none; }
                 </style>""",
                 1
             )
