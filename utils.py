@@ -19,6 +19,9 @@ import streamlit as st
 # --- TYPE HINTING ---
 from typing import Tuple, List, Dict, Union, Optional, Any
 
+# identifies the app to API operators (Nominatim, Photon, tilers)
+HEADERS = {"User-Agent": "SatelliteCityViewer/1.0 (https://satellite-city-viewer.streamlit.app)"}
+
 # tile servers used for rendering and statistics
 TILERS = {
     "titiler": {
@@ -112,7 +115,7 @@ def get_area_statistics(
     feature = {"type": "Feature", "properties": {}, "geometry": mapping(box(*bbox))}
     params = {"assets": asset, "max_size": 256, **extra_params, **get_item_params(config, item_id)}
 
-    response = _session.post(TILERS[config["tiler"]]["statistics"], params=params, json=feature, timeout=timeout)
+    response = _session.post(TILERS[config["tiler"]]["statistics"], params=params, json=feature, headers=HEADERS, timeout=timeout)
     if response.status_code != 200:
         return None
 
@@ -131,9 +134,7 @@ def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float], boo
             "limit": 1, 
             "polygon_geojson": 1 
         }
-        headers = {"User-Agent": "SatelliteCityViewer/1.0 (https://satellite-city-viewer.streamlit.app)"}
-
-        response = requests.get(url, params=params, headers=headers, timeout=10)
+        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
         response.raise_for_status()
         data = response.json()
         
@@ -188,9 +189,7 @@ def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float], boo
 def fetch_city_suggestions(search_term: str) -> List[str]:
     url = "https://photon.komoot.io/api/"
     params = {"q": search_term, "limit": 5, "layer": "city", "lang": "en"}
-    headers = {"User-Agent": "SatelliteCityViewer/1.0 (https://satellite-city-viewer.streamlit.app)"}
-
-    response = requests.get(url, params=params, headers=headers, timeout=5)
+    response = requests.get(url, params=params, headers=HEADERS, timeout=5)
     response.raise_for_status()
 
     labels = []
@@ -227,7 +226,7 @@ def get_satellite_images(
     time_range = f"{start_date.strftime('%Y-%m-%d')}/{end_date.strftime('%Y-%m-%d')}"
     
     # open catalog
-    catalog = Client.open(config["catalog_url"])
+    catalog = Client.open(config["catalog_url"], headers=HEADERS)
 
     # set up base search parameters
     search_params = {
@@ -310,7 +309,7 @@ def get_satellite_images(
         allowed_methods=["GET", "POST"],
     )
 
-    adapter = requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=4, max_retries=retry_strategy)
+    adapter = requests.adapters.HTTPAdapter(pool_connections=8, pool_maxsize=8, max_retries=retry_strategy)
     http_session.mount("https://", adapter)
 
     # --- CLOUD FILTERING ---
@@ -323,7 +322,7 @@ def get_satellite_images(
         return get_local_cloud_cover(config, item.id, bbox, _session=http_session)
 
     # use ThreadPoolExecutor to make multiple HTTP requests simultaneously
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
         cloud_results = list(executor.map(evaluate_cloud_cover, spatially_valid_items))
 
     # initialise list for images that have to be filtered out
