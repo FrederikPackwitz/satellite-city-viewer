@@ -6,6 +6,7 @@ from requests.exceptions import RequestException, JSONDecodeError
 from pystac_client import Client
 # --- SPATIAL & GEODETIC LIBRARIES ---
 import geopandas as gpd
+import numpy as np
 from shapely.geometry import shape, box, mapping
 from shapely.geometry.base import BaseGeometry
 # --- SYSTEM & CONCURRENCY LIBRARIES ---
@@ -40,6 +41,7 @@ DATA_CONFIG = {
         "tiler": "titiler",
         "max_global_cloud": 60,                                 # None = no global cloud query
         "cloud_mask": {"asset": "scl", "classes": [8, 9, 10]},  # None = no local cloud filter
+        "cloud_fill": None,                                     # None = clouds not replaced by true color
         "repeat_cycle_days": 10,                                # per satellite, not constellation
         "rescale": "1100,3500",                                 # None = auto stretch
         "color_formula": "gamma RGB 1.3 saturation 1.2",
@@ -55,6 +57,7 @@ DATA_CONFIG = {
         "tiler": "titiler",
         "max_global_cloud": None,
         "cloud_mask": None,
+        "cloud_fill": None,
         "repeat_cycle_days": 12,
         "rescale": None,
         "color_formula": None,
@@ -71,6 +74,8 @@ DATA_CONFIG = {
         "max_global_cloud": 60,
         # bit 1: dilated cloud, bit 2: cirrus, bit 3: cloud, bit 4: cloud shadow -> 0b11110 = 30
         "cloud_mask": {"asset": "qa_pixel", "bitmask": 30},
+        # masked pixels are drawn transparent over the true color image of the same scene
+        "cloud_fill": {"assets": ["red", "green", "blue"], "color_formula": "gamma RGB 2.7, saturation 1.5, sigmoidal RGB 15 0.55"},
         "repeat_cycle_days": 16,
         "rescale": None,
         "color_formula": None,
@@ -87,6 +92,11 @@ def get_item_params(config: Dict[str, Any], item_id: str) -> Dict[str, str]:
         return {"collection": config["collection"], "item": item_id}
     item_url = f"{config['catalog_url']}/collections/{config['collection']}/items/{item_id}"
     return {"url": item_url}
+
+# tiler expression that sets every pixel flagged by the cloud bitmask to 0
+def get_cloud_masked_expression(config: Dict[str, Any]) -> str:
+    mask = config["cloud_mask"]
+    return f"where(({mask['asset']} & {mask['bitmask']}) > 0, 0, {config['assets'][0]})"
 
 # function for getting asset statistics within the bbox (GET /statistics ignores bbox, POST with a feature does not)
 def get_area_statistics(
@@ -467,6 +477,16 @@ def get_auto_stretch_values(
     ) -> Tuple[float, float]:
 
     try:
+        # stretch only on cloud-free pixels: clouds are 0, so the histogram range starts at 1
+        if config["cloud_fill"]:
+            extra_params = {"expression": get_cloud_masked_expression(config), "asset_as_band": "true", "histogram_bins": 4096, "histogram_range": "1,65536"}
+            stats = get_area_statistics(config, item_id, config["assets"][0], bbox, extra_params, timeout=15)
+            if stats and sum(stats["histogram"][0]) > 0:
+                counts, edges = stats["histogram"]
+                cumulative = np.cumsum(counts) / sum(counts)
+                return edges[np.searchsorted(cumulative, 0.02)], edges[np.searchsorted(cumulative, 0.98) + 1]
+            return config["stretch_fallback"]
+
         # bounding box is the area considered for the brighness adjustment
         stats = get_area_statistics(config, item_id, config["assets"][0], bbox, {"nodata": 0}, timeout=15)
 

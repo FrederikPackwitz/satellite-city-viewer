@@ -2,6 +2,8 @@
 import streamlit as st
 import leafmap.foliumap as leafmap
 import folium
+from folium.plugins import SideBySideLayers
+from folium.template import Template
 from streamlit_searchbox import st_searchbox
 # --- VISUALIZATION & MATH ---
 import matplotlib.pyplot as plt
@@ -15,6 +17,7 @@ from timezonefinder import TimezoneFinder
 from zoneinfo import ZoneInfo
 # --- URL FORMATTING ---
 import urllib.parse
+import json
 import requests
 # --- FILE PATHS ---
 from pathlib import Path
@@ -23,6 +26,7 @@ from utils import (
     DATA_CONFIG,
     TILERS,
     get_item_params,
+    get_cloud_masked_expression,
     get_city_borders,
     get_city_suggestions,
     get_satellite_images,
@@ -176,6 +180,27 @@ def load_readme_sections() -> dict:
 
 readme = load_readme_sections()
 
+# folium's side-by-side control, but with a list of layers per side
+# (leaflet-side-by-side clips only one layer per side, so its clip is copied to the other layers of that side)
+class SideBySideStacks(SideBySideLayers):
+    _template = Template("""
+        {% macro script(this, kwargs) %}
+            var {{ this.get_name() }}_sides = [
+                [{% for layer in this.layer_left %}{{ layer.get_name() }},{% endfor %}],
+                [{% for layer in this.layer_right %}{{ layer.get_name() }},{% endfor %}]
+            ];
+            var {{ this.get_name() }} = L.control.sideBySide(...{{ this.get_name() }}_sides);
+            {{ this.get_name() }}._updateClip = function () {
+                L.Control.SideBySide.prototype._updateClip.call(this);
+                var clips = [this._leftLayer, this._rightLayer].map(function (l) { return l ? l.getContainer().style.clip : ""; });
+                {{ this.get_name() }}_sides.forEach(function (layers, i) {
+                    layers.forEach(function (l) { if (l.getContainer()) l.getContainer().style.clip = clips[i]; });
+                });
+            };
+            {{ this.get_name() }}.addTo({{ this._parent.get_name() }});
+        {% endmacro %}
+    """)
+
 # add sidebar
 with st.sidebar:
     st.markdown("# About this app:")
@@ -306,7 +331,6 @@ if city_name and data_source:
                 shown_dates = sorted([selected_date, compare_date])
 
             shown_items = [image_options[d] for d in shown_dates]
-            selected_item = image_options[selected_date]
 
             # fetch min/max values (shared across both dates, so colours stay comparable)
             stretch_values = [get_auto_stretch_values(config, item.id, bbox) for item in shown_items]
@@ -316,6 +340,18 @@ if city_name and data_source:
             def build_tile_url(item_id):
                 # construct TiTiler URL parameters
                 params = get_item_params(config, item_id)
+
+                # cloud pixels are 0 and lie outside every colour interval, so the tiler draws them transparent
+                if config["cloud_fill"]:
+                    params["expression"] = get_cloud_masked_expression(config)
+                    params["asset_as_band"] = "true"
+                    cmap = plt.get_cmap(config["colormap"])
+                    steps = 128
+                    edges = [round(auto_min + (auto_max - auto_min) * i / steps) for i in range(steps + 1)]
+                    edges[0], edges[-1] = 1, 65536
+                    intervals = [[[edges[i], edges[i + 1]], [round(c * 255) for c in cmap(i / (steps - 1))]] for i in range(steps)]
+                    params["colormap"] = json.dumps(intervals, separators=(",", ":"))
+                    return f"{TILERS[config['tiler']]['tiles']}?{urllib.parse.urlencode(params)}"
 
                 # apply fixed stretch from config if given, otherwise dynamic stretch
                 params["rescale"] = config["rescale"] or f"{auto_min},{auto_max}"
@@ -332,25 +368,28 @@ if city_name and data_source:
                 # build final URL
                 return f"{TILERS[config['tiler']]['tiles']}?{urllib.parse.urlencode(params, doseq=True)}"
 
+            # true colour image of the same scene, shown below the masked clouds
+            def build_fill_url(item_id):
+                params = get_item_params(config, item_id)
+                params.update({"assets": config["cloud_fill"]["assets"], "color_formula": config["cloud_fill"]["color_formula"], "nodata": 0})
+                return f"{TILERS[config['tiler']]['tiles']}?{urllib.parse.urlencode(params, doseq=True)}"
+
+            # tile layers per date: true colour (if configured) below the data layer
+            def build_layers(item, date):
+                layer_args = {"attr": config["attribution"], "overlay": True, "max_zoom": 30, "max_native_zoom": 30}
+                layers = []
+                if config["cloud_fill"]:
+                    layers.append(folium.TileLayer(tiles=build_fill_url(item.id), name=f"True color (clouds): {date}", **layer_args))
+                layers.append(folium.TileLayer(tiles=build_tile_url(item.id), name=f"{data_source}: {date}", **layer_args))
+                return layers
+
+            layers_per_date = [build_layers(item, date) for item, date in zip(shown_items, shown_dates)]
+            for layer in sum(layers_per_date, []):
+                layer.add_to(m)
+
             if compare:
-                # swipe map: one tile layer per side, separated by a draggable vertical slider
-                before_layer, after_layer = [
-                    folium.TileLayer(
-                        tiles=build_tile_url(item.id),
-                        attr=config["attribution"],
-                        name=f"{data_source}: {date}",
-                        overlay=True
-                    )
-                    for item, date in zip(shown_items, shown_dates)
-                ]
-                m.split_map(left_layer=before_layer, right_layer=after_layer)
-            else:
-                # add layer using the core tile rendering function
-                m.add_tile_layer(
-                    url=build_tile_url(selected_item.id),
-                    name=f"{data_source}: {selected_date}",
-                    attribution=config["attribution"]
-                )
+                # swipe map: the tile layers of each date on one side, separated by a draggable vertical slider
+                SideBySideStacks(*layers_per_date).add_to(m)
 
             # --- City Borders ---
 
