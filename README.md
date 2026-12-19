@@ -9,6 +9,7 @@ Additionally, only images where the overall cloud cover is less than 60% and the
 
 ## Where does the data come from?
 All displayed data is acquired from SpatioTemporal Asset Catalogs (STAC). The images from Sentinel-2 are acquired from the [Earthsearch Catalog](https://element84.com/earth-search/) by Element84, and the terrain-corrected Sentinel-1 data (RTC) and the data from Landsat 8-9 are streamed using the API of the [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com).
+The upcoming overpasses for the next 16 days are predicted from the repeat cycle of each satellite and combined with the hourly cloud cover forecast of [Open-Meteo](https://open-meteo.com) to show when the next clear image is likely.
 
 ## How is the app built?
 The base for this application is formed by the open-source framework [Streamlit](https://streamlit.io), which makes building web apps from Python scripts possible. Within this Streamlit page, the geospatial visualisation is managed by the Python package [leafmap](https://leafmap.org) more specifically, by the folium backend integrated in leafmap. 
@@ -23,6 +24,7 @@ This application is built using open-source tools and public datasets. My thanks
 
 * **[OpenStreetMap (OSM):](https://www.openstreetmap.org/copyright)** All city boundaries and search functionalities are powered by OpenStreetMap. The data is licensed under the ODbL (Open Database License).
 * **[Photon by Komoot:](https://photon.komoot.io)** The search-as-you-type city suggestions are provided by the open-source Photon geocoder, based on OpenStreetMap data.
+* **[Open-Meteo:](https://open-meteo.com)** The cloud cover forecast for the upcoming overpasses is provided by the open-source Open-Meteo weather API. The data is licensed under CC BY 4.0 (Creative Commons Attribution 4.0).
 * **[leafmap:](https://leafmap.org)** The interactive web mapping capabilities and tile layer integrations are powered by the leafmap Python library developed by Qiusheng Wu.
 * **[ESA (European Space Agency):](https://www.esa.int)** The Sentinel-1 SAR (Synthetic Aperture Radar) and Sentinel-2 MSI (MultiSpectral Instrument) satellite datasets are provided by the European Space Agency through the European Union's Copernicus Programme.
 * **[USGS (United States Geological Survey):](https://www.usgs.gov)** The Thermal Infrared Sensor (TIRS) data from Landsat 8 and Landsat 9 is provided courtesy of the U.S. Geological Survey and NASA (National Aeronautics and Space Administration).

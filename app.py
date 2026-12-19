@@ -12,7 +12,7 @@ from matplotlib.ticker import MaxNLocator
 import pandas as pd
 import altair as alt
 # --- LOCAL TIME CONVERSION ---
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from timezonefinder import TimezoneFinder
 from zoneinfo import ZoneInfo
 # --- URL FORMATTING ---
@@ -25,11 +25,13 @@ from pathlib import Path
 from utils import (
     DATA_CONFIG,
     TILERS,
+    FORECAST_DAYS,
     get_item_params,
     get_cloud_masked_expression,
     get_city_borders,
     get_city_suggestions,
     get_satellite_images,
+    get_cloud_forecast,
     get_auto_stretch_values
 )
 
@@ -286,7 +288,7 @@ if city_name and data_source:
         city_geom = city_gdf.geometry.unary_union
 
         # get satellite imagery
-        items, timeline_data, next_overpass = get_satellite_images(config, bbox, city_geom)
+        items, timeline_data, upcoming_passes = get_satellite_images(config, bbox, city_geom)
         
         if items:
 
@@ -604,20 +606,62 @@ if city_name and data_source:
             
             st.divider()
             st.subheader("Satellite Overpass Timeline")
-            
+
+            def format_local(dt):
+                return dt.astimezone(ZoneInfo(tz_string)).strftime("%d-%m-%Y %H:%M") if tz_string else dt.strftime("%d-%m-%Y %H:%M UTC")
+
+            # forecast cloud cover per predicted pass (None = forecast not available)
+            pass_clouds = None
+            if config["cloud_mask"] is not None:
+                try:
+                    forecast = get_cloud_forecast(center_lat, center_lon)
+                    # look up each pass at its nearest full hour
+                    pass_clouds = {p: forecast.get((p + timedelta(minutes=30)).replace(minute=0, second=0, microsecond=0)) for p in upcoming_passes}
+                except requests.RequestException:
+                    pass
+
+            # only passes still in the future count (the image list is cached for 6 h)
+            future_passes = [p for p in upcoming_passes if p > datetime.now(timezone.utc)]
+
+            if future_passes:
+                if config["cloud_mask"] is None:
+                    st.metric("Next Overpass (Local Time)", format_local(future_passes[0]))
+                    st.caption("Radar sees through clouds, so every overpass gives a usable image.")
+                elif pass_clouds is None:
+                    st.metric("Next Overpass (Local Time)", format_local(future_passes[0]))
+                    st.caption("The cloud forecast (Open-Meteo) is not available right now.")
+                else:
+                    # clear = same threshold as the local cloud filter
+                    clear_pass = next((p for p in future_passes if pass_clouds.get(p) is not None and pass_clouds[p] < 20), None)
+                    if clear_pass:
+                        col1, col2 = st.columns(2)
+                        col1.metric("Next Likely Clear Image (Local Time)", format_local(clear_pass))
+                        col2.metric("Forecast Cloud Cover", f"{pass_clouds[clear_pass]:g}%")
+                    else:
+                        st.info(f"No clear overpass forecast in the next {FORECAST_DAYS} days. Next overpass: {format_local(future_passes[0])}")
+                    st.caption("Cloud forecast by Open-Meteo. Forecasts more than about a week ahead are uncertain.")
+
+            # add the forecast to the predicted passes of the timeline
+            if pass_clouds:
+                for row in timeline_data:
+                    if row["Status"] == "Predicted Overpass":
+                        row["Cloud Cover (%)"] = pass_clouds.get(row["Date"])
+
             df = pd.DataFrame(timeline_data)
 
             # format cloud cover to be a readable string instead of a float/NaN
             df["Cloud Cover (%)"] = df["Cloud Cover (%)"].apply(
                 lambda x: f"{x}%" if pd.notnull(x) else "N/A"
             )
-            
+            is_forecast = (df["Status"] == "Predicted Overpass") & (df["Cloud Cover (%)"] != "N/A")
+            df.loc[is_forecast, "Cloud Cover (%)"] += " (forecast)"
+
             # highlight the dates currently displayed on the map
             is_shown = (df["Status"] == "Valid") & df["Date"].apply(lambda d: d.strftime("%Y-%m-%d")).isin(shown_dates)
             df.loc[is_shown, "Status"] = "Shown on Map"
 
             # map statuses to distinct colors
-            domain = ["Shown on Map", "Valid", "Filtered (Low Area Coverage)", "Filtered (High Cloud Cover)", "Next Predicted Overpass"]
+            domain = ["Shown on Map", "Valid", "Filtered (Low Area Coverage)", "Filtered (High Cloud Cover)", "Predicted Overpass"]
             range_ = ["#2ca02c", "#1f77b4", "#d3d3d3", "#a9a9a9", "#ff7f0e"] # Green, blue, light grey, dark grey, orange
             
             # build the interactive chart

@@ -22,6 +22,9 @@ from typing import Tuple, List, Dict, Union, Optional, Any
 # identifies the app to API operators (Nominatim, Photon, tilers)
 HEADERS = {"User-Agent": "SatelliteCityViewer/1.0 (https://satellite-city-viewer.streamlit.app)"}
 
+# days ahead for overpass prediction (maximum of the Open-Meteo forecast)
+FORECAST_DAYS = 16
+
 # tile servers used for rendering and statistics
 TILERS = {
     "titiler": {
@@ -378,38 +381,54 @@ def get_satellite_images(
 
     # --- PREDICT NEXT SATELLITE OVERPASS ---
 
-    if items:
-        # repeat cycle of the satellite constellation
-        repeat_cycle = timedelta(days=config["repeat_cycle_days"])
+    # repeat cycle of the satellite constellation
+    repeat_cycle = timedelta(days=config["repeat_cycle_days"])
 
-        future_passes = []
-        now = datetime.now(timezone.utc)
+    # keyed by UTC day, since several tiles belong to the same pass
+    future_passes = {}
+    now = datetime.now(timezone.utc)
+    forecast_end = now + timedelta(days=FORECAST_DAYS)
 
-        for item in items:
-            pass_time = datetime.fromisoformat(item.properties["datetime"].replace("Z", "+00:00"))
-            
-            # Fast-forward this specific orbital track until it enters the future
-            while pass_time < now:
-                pass_time += repeat_cycle
-                
-            future_passes.append(pass_time)
+    for item in items:
+        pass_time = datetime.fromisoformat(item.properties["datetime"].replace("Z", "+00:00"))
 
-        # The closest future date among all tracks is the next predicted overpass
-        next_overpass = min(future_passes)
-        
+        # Fast-forward this specific orbital track until it enters the future
+        while pass_time < now:
+            pass_time += repeat_cycle
+
+        # collect every pass of this track within the forecast window
+        while pass_time < forecast_end:
+            future_passes.setdefault(pass_time.date(), pass_time)
+            pass_time += repeat_cycle
+
+    upcoming_passes = sorted(future_passes.values())
+
+    for pass_time in upcoming_passes:
         timeline_data.append({
-            "Date": next_overpass,
-            "Status": "Next Predicted Overpass",
+            "Date": pass_time,
+            "Status": "Predicted Overpass",
             "Cloud Cover (%)": None
         })
-    else:
-        next_overpass = None
 
     # close http session to free up system resources
     http_session.close()
 
     # return all valid items for mapping and the timeline data
-    return filtered_items, timeline_data, next_overpass
+    return filtered_items, timeline_data, upcoming_passes
+
+# hourly cloud cover forecast (%) at the city centre from Open-Meteo, keyed by UTC hour
+@st.cache_data(show_spinner=False, ttl="1h")
+def get_cloud_forecast(lat: float, lon: float) -> Dict[datetime, float]:
+    url = "https://api.open-meteo.com/v1/forecast"
+    params = {"latitude": lat, "longitude": lon, "hourly": "cloud_cover", "forecast_days": FORECAST_DAYS}
+    response = requests.get(url, params=params, headers=HEADERS, timeout=10)
+    response.raise_for_status()
+
+    hourly = response.json()["hourly"]
+    return {
+        datetime.fromisoformat(t).replace(tzinfo=timezone.utc): cloud
+        for t, cloud in zip(hourly["time"], hourly["cloud_cover"])
+    }
 
 # funtion for filtering for the cloud cover over the city
 def get_local_cloud_cover(
