@@ -53,6 +53,32 @@ st.markdown("""
             caret-color: transparent !important; /* Ensures no blinking line appears */
         }
 
+        /* fold the selectbox menus out (clip-path, because the popover is positioned with transform) */
+        @keyframes fold-out {
+            from { clip-path: inset(0 -20px 100% -20px); opacity: 0; }
+            to { clip-path: inset(0 -20px -30px -20px); opacity: 1; }
+        }
+        div[data-baseweb="popover"]:has([data-testid="stSelectboxVirtualDropdown"]) {
+            animation: fold-out 0.25s ease-out;
+        }
+        /* when closing, delay BaseWeb's own fade so the menu stays until the close animation takes over (see script below) */
+        body:not(:has(input[aria-expanded="true"])) div[data-baseweb="popover"]:has([data-testid="stSelectboxVirtualDropdown"]) {
+            transition-delay: 1s !important;
+        }
+
+        /* turn the selectbox arrow up while its menu is open */
+        div[data-baseweb="select"] svg[title="open"] {
+            transition: transform 0.25s ease;
+        }
+        div[data-baseweb="select"]:has(input[aria-expanded="true"]) svg[title="open"] {
+            transform: rotate(180deg);
+        }
+
+        /* the script-only element (menu close animation) shouldn't add a gap to the layout */
+        div[data-testid="stElementContainer"]:has(> [data-testid="stHtml"] > script:only-child) {
+            display: none;
+        }
+
         /* target the 'Value Container' where the text sits */
         div[data-baseweb="select"] > div {
             cursor: pointer !important;
@@ -171,6 +197,88 @@ st.set_page_config(
     page_icon=":material/satellite_alt:"
 )
 
+# the menus are removed as soon as they close, so put a copy back in their place and fold it in
+st.html("""
+<script>
+if (!window.menuCloseAnimation) {
+    window.menuCloseAnimation = true;
+    const foldIn = [{clipPath: "inset(0 -20px -30px -20px)", opacity: 1}, {clipPath: "inset(0 -20px 100% -20px)", opacity: 0}];
+    const copies = new WeakSet();
+
+    function animateClose(doc, selector, onClose) {
+        // removed elements forget their scroll position, so remember it for the copy
+        doc.addEventListener("scroll", e => e.target.lastScrollTop = e.target.scrollTop, true);
+        new doc.defaultView.MutationObserver(records => records.forEach(record => {
+            // BaseWeb swaps the menu's classes for a shifted closing state first: remember the open ones
+            if (record.type === "attributes") {
+                if (record.target.matches(selector)) record.target.openClass = record.oldValue;
+                return;
+            }
+            record.removedNodes.forEach(node => {
+                const menu = node.nodeType === 1 && !copies.has(node) && (node.matches(selector) ? node : node.querySelector(selector));
+                if (!menu) return;
+                const copy = node.cloneNode(true);
+                const copyMenu = copy.matches(selector) ? copy : copy.querySelector(selector);
+                copies.add(copy);
+                copy.style.pointerEvents = "none";
+                copyMenu.style.animation = "none";
+                if (menu.openClass) copyMenu.className = menu.openClass;
+                // BaseWeb first removes the menu's layer from the page, then the menu from that layer
+                if (record.target.isConnected) {
+                    record.target.insertBefore(copy, record.nextSibling?.parentNode === record.target ? record.nextSibling : null);
+                } else {
+                    doc.body.appendChild(copy);
+                }
+                const copyParts = copy.querySelectorAll("*");
+                node.querySelectorAll("*").forEach((el, i) => { if (el.lastScrollTop) copyParts[i].scrollTop = el.lastScrollTop; });
+                const done = onClose && onClose(copyMenu);
+                copyMenu.animate(foldIn, {duration: 200, easing: "ease-in", fill: "forwards"}).onfinish = () => {
+                    copy.remove();
+                    done && done();
+                };
+            });
+        })).observe(doc.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["class"], attributeOldValue: true});
+    }
+
+    // selectbox menus (data source, dates)
+    animateClose(document, '[data-baseweb="popover"]:has([data-testid="stSelectboxVirtualDropdown"])');
+
+    // a click on the (up) arrow of an open selectbox closes its menu, BaseWeb would keep it open
+    let closedByArrow = false;
+    document.addEventListener("mousedown", e => {
+        const arrow = e.target.closest('[data-baseweb="select"] svg[title="open"]');
+        closedByArrow = !!(arrow && arrow.closest('[data-baseweb="select"]').querySelector('input[aria-expanded="true"]'));
+        if (!closedByArrow) return;
+        e.preventDefault();
+        e.stopPropagation();
+    }, true);
+    document.addEventListener("click", e => {
+        if (!closedByArrow) return;
+        closedByArrow = false;
+        e.stopPropagation();
+        document.body.click(); // BaseWeb closes its menu on a click outside of it
+    }, true);
+
+    // city suggestions: keep the searchbox iframe at its open height until the copy has folded in.
+    // the copy is fixed, so the searchbox doesn't count it when it measures its own iframe height
+    function hookSearchbox() {
+        const frame = document.querySelector('iframe[title="streamlit_searchbox.searchbox"]');
+        const doc = frame && frame.contentDocument;
+        if (!doc || !doc.body || doc.menuCloseAnimation) return;
+        doc.menuCloseAnimation = true;
+        animateClose(doc, '[class*="-menu"]', copyMenu => {
+            const rect = copyMenu.getBoundingClientRect();
+            Object.assign(copyMenu.style, {position: "fixed", top: rect.top + "px", left: rect.left + "px", width: rect.width + "px", margin: "0"});
+            frame.style.minHeight = frame.offsetHeight + "px";
+            return () => frame.style.minHeight = "";
+        });
+    }
+    new MutationObserver(hookSearchbox).observe(document.body, {childList: true, subtree: true});
+    hookSearchbox();
+}
+</script>
+""", unsafe_allow_javascript=True)
+
 st.title("Satellite City Viewer")
 # the column for the second date always exists (so the toggle never moves), but is collapsed by CSS while the toggle is off
 col1, col2, col3, compare_col, col4 = st.columns([3, 3, 3, 3, 2], vertical_alignment="bottom")
@@ -280,9 +388,17 @@ def city_searchbox():
         default=current_city,
         debounce=300,
         edit_after_submit="option",
-        # the nested selector hides the "No options" menu, so it only opens once there are suggestions
+        # the nested selectors hide the "No options" menu, so it only opens once there are suggestions, and fold the menu out
+        # (the iframe body is made transparent, otherwise its background shows the full menu area at once)
         style_overrides={"searchbox": {"control": {"borderRadius": "0.5rem", "minHeight": "40px",
-                                                   "& + div[class*='-menu']:not(:has([id*='-option-']))": {"display": "none"}},
+                                                   "body:has(&)": {"backgroundColor": "transparent"},
+                                                   "& + div[class*='-menu']": {"animation": "fold-out 0.25s ease-out"},
+                                                   # arrow turns up while suggestions are shown (not for the closing copy, which has pointer-events set)
+                                                   "& > div:last-child > :last-child svg": {"transition": "transform 0.25s ease"},
+                                                   "&:has(+ div[class*='-menu']:not([style*='pointer-events']) [id*='-option-']) > div:last-child > :last-child svg": {"transform": "rotate(180deg)"},
+                                                   "& + div[class*='-menu']:not(:has([id*='-option-']))": {"display": "none"},
+                                                   "@keyframes fold-out": {"from": {"clipPath": "inset(0 -20px 100% -20px)", "opacity": 0},
+                                                                           "to": {"clipPath": "inset(0 -20px -30px -20px)", "opacity": 1}}},
                                        "menuList": {"borderRadius": "0.5rem"},
                                        "placeholder": {"whiteSpace": "nowrap", "overflow": "hidden", "textOverflow": "ellipsis"}}},
         rerun_scope="fragment",
