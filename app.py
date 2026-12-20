@@ -471,6 +471,11 @@ if city_name and data_source:
                     }}
 
                     if (mapInstance) {{
+                        // Leaflet focuses the map on every click (keyboard control), which scrolls the Streamlit page to the map
+                        var container = mapInstance.getContainer();
+                        var nativeFocus = container.focus;
+                        container.focus = function() {{ nativeFocus.call(container, {{preventScroll: true}}); }};
+
                         var storageKey = "map_state_{city_key}";
                         
                         // restore state instantly if it exists for this specific city
