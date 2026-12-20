@@ -262,6 +262,18 @@ config = DATA_CONFIG[data_source]
 def city_searchbox():
     # Darmstadt is a greyed-out placeholder on first load, so clicking in the empty box starts a new search
     current_city = st.session_state.get("city_search", {}).get("result", "Darmstadt, Germany")
+    react_key = st.session_state.get("city_search", {}).get("key_react")
+    if react_key and (st.session_state.get(react_key) or {}).get("interaction") != "reset":
+        st.session_state["reset_done"] = False
+
+    # the library gives the component a new key on reset, which rebuilds its iframe (loading skeleton): keep the old one.
+    # the component then keeps reporting "reset" on every rerun, so stop once the box has been updated
+    def on_reset():
+        st.session_state["city_search"]["key_react"] = react_key
+        if st.session_state.get("reset_done"):
+            st.stop()
+        st.session_state.update(reset_done=True, city_cleared=True)
+
     st_searchbox(
         get_city_suggestions,
         placeholder="Type city..." if st.session_state.get("city_cleared") else current_city,
@@ -275,7 +287,7 @@ def city_searchbox():
                                        "placeholder": {"whiteSpace": "nowrap", "overflow": "hidden", "textOverflow": "ellipsis"}}},
         rerun_scope="fragment",
         submit_function=lambda _: st.rerun(),
-        reset_function=lambda: st.session_state.update(city_cleared=True),
+        reset_function=on_reset,
         key="city_search",
     )
 
