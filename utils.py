@@ -7,11 +7,14 @@ from pystac_client import Client
 # --- SPATIAL & GEODETIC LIBRARIES ---
 import geopandas as gpd
 import numpy as np
-from shapely.geometry import shape, box, mapping
+from shapely.geometry import shape, box, mapping, Polygon
 from shapely.geometry.base import BaseGeometry
+import rasterio
+from rasterio.errors import RasterioError
+from rio_tiler.errors import RioTilerError
+from rio_tiler.io import Reader
 # --- SYSTEM & CONCURRENCY LIBRARIES ---
 import concurrent.futures
-from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
 # --- TIME LIBRARIES ---
 from datetime import datetime, timedelta, timezone
 # --- STREAMLIT ---
@@ -46,9 +49,11 @@ DATA_CONFIG = {
         "colormap": None,
         "tiler": "titiler",
         "max_global_cloud": 60,                                 # None = no global cloud query
-        "cloud_mask": {"asset": "scl", "classes": [8, 9, 10]},  # None = no local cloud filter
+        # None = no local cloud filter, direct = read from the file itself instead of the tile server (rate limit)
+        "cloud_mask": {"asset": "scl", "classes": [8, 9, 10], "direct": True},
         "cloud_fill": None,                                     # None = clouds not replaced by true color
         "repeat_cycle_days": 10,                                # per satellite, not constellation
+        "mosaic_tiles": True,                                   # combine the tiles of one pass into one image
         "rescale": "1100,3500",                                 # None = auto stretch
         "color_formula": "gamma RGB 1.3 saturation 1.2",
         "expression": None,                                     # None = assets shown as they are
@@ -254,7 +259,7 @@ def get_satellite_images(
     bbox: List[float],
     _city_geom: BaseGeometry,
     year: Optional[int] = None
-    ) -> List[Any]:
+    ) -> Tuple[List[List[Any]], List[Dict[str, Any]], List[datetime]]:
 
     # get the time range (a whole year for the time machine)
     if year:
@@ -273,7 +278,8 @@ def get_satellite_images(
         "bbox": bbox,
         "datetime": time_range,
         "sortby": [{"field": "properties.datetime", "direction": "desc"}],
-        "max_items": 200
+        "max_items": 1000,
+        "limit": 100    # results per page
     }
 
     # only apply the cloud cover query if the data source is affected by clouds
@@ -299,35 +305,44 @@ def get_satellite_images(
     simplified_city_proj = city_gdf_proj.geometry.iloc[0].simplify(tolerance=50, preserve_topology=True)
     city_area = simplified_city_proj.area
 
-    # initialise lists for valid items regarding spatial cover and timeline data
-    spatially_valid_items = []
+    # initialise lists for valid images (tiles + covered city share per tile) and timeline data
+    spatially_valid_images = []
     timeline_data = []
 
     # --- SPATIAL FILTERING ---
 
-    # cycle trough all images to asses spatial coverage
+    # tiles of the same satellite and day form one image (if configured), otherwise every tile is its own image
+    images = {}
     for item in items:
+        key = (item.properties["datetime"][:10], item.properties["platform"]) if config.get("mosaic_tiles") else item.id
+        images.setdefault(key, []).append(item)
 
-        # extract geometries 
-        item_geom = shape(item.geometry)
-        item_gdf_unprojected = gpd.GeoDataFrame(geometry=[item_geom], crs="EPSG:4326")
-        item_gdf_proj = item_gdf_unprojected.to_crs(city_gdf_proj.crs)
-        item_geom_proj = item_gdf_proj.geometry.iloc[0]
+    # cycle trough all images to asses spatial coverage
+    for image_items in images.values():
 
-        # create coverage ratio to assess how much of the city is covered by the image
-        intersection_area = item_geom_proj.intersection(simplified_city_proj).area
-        coverage_ratio = intersection_area / city_area
-        
-        # only include datasets, which cover at least 80% of the city area 
-        if coverage_ratio >= 0.8:
-            spatially_valid_items.append(item)
-        
+        # extract the part of the city covered by each tile
+        item_geoms = gpd.GeoSeries([shape(item.geometry) for item in image_items], crs="EPSG:4326")
+        city_parts = item_geoms.to_crs(local_utm_crs).intersection(simplified_city_proj)
+
+        # start with the largest part and skip tiles that add less than 1% of the city area
+        tiles, shares, covered = [], [], Polygon()
+        for item, part in sorted(zip(image_items, city_parts), key=lambda x: x[1].area, reverse=True):
+            share = part.difference(covered).area / city_area
+            if not tiles or share >= 0.01:
+                tiles.append(item)
+                shares.append(share)
+                covered = covered.union(part)
+
+        # only include images, which cover at least 80% of the city area
+        if sum(shares) >= 0.8:
+            spatially_valid_images.append((tiles, shares))
+
         else:
             # read date of the image
-            dt = datetime.fromisoformat(item.properties["datetime"].replace("Z", "+00:00"))
+            dt = datetime.fromisoformat(tiles[0].properties["datetime"].replace("Z", "+00:00"))
 
             # read global cloud cover value to display in the timeline
-            cloud = item.properties.get("eo:cloud_cover")
+            cloud = tiles[0].properties.get("eo:cloud_cover")
 
             # add excluded datasets to timeline
             timeline_data.append({
@@ -337,9 +352,6 @@ def get_satellite_images(
             })
 
     # --- PERFORMANCE OPMIMISATION ---
-
-    # grab main thread's context
-    ctx = get_script_run_ctx()
 
     # initialise HTTP session
     http_session = requests.Session()
@@ -357,59 +369,57 @@ def get_satellite_images(
 
     # --- CLOUD FILTERING ---
 
-    # helper function to start cloud cover evaluation process
-    def evaluate_cloud_cover(item):
-        # inject context into background thread
-        add_script_run_ctx(ctx=ctx)
-
-        return get_local_cloud_cover(config, item.id, bbox, _session=http_session)
-
-    # use ThreadPoolExecutor to make multiple HTTP requests simultaneously
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
-        cloud_results = list(executor.map(evaluate_cloud_cover, spatially_valid_items))
-
-    # initialise list for images that have to be filtered out
-    filtered_items = []
-
-    # cycle through all images to perfom cloud filtering
-    for item, local_cloud_pct in zip(spatially_valid_items, cloud_results):
-
-        # read time and initialise variables
-        dt = datetime.fromisoformat(item.properties["datetime"].replace("Z", "+00:00"))
-        is_valid = False
-        status = "Evaluated"
-
+    # helper function to start cloud cover evaluation process (mean of all tiles, weighted by their share of the city)
+    def evaluate_cloud_cover(image):
         # automatically accept data sources without cloud mask (e.g. SAR penetrates clouds)
         if config["cloud_mask"] is None:
-            is_valid = True
-            status = "Valid"
+            return None
+
+        tiles, shares = image
+        clouds = []
+        for item in tiles:
+            cloud = get_local_cloud_cover(config, item, bbox, _session=http_session)
+            if cloud is None:
+                # global fallback
+                failed_checks.append(item.id)
+                cloud = item.properties.get("eo:cloud_cover", 100)
+            clouds.append(cloud)
+
+            # skip the remaining tiles once the image can't get below 20% anymore
+            if np.dot(clouds, shares[:len(clouds)]) >= 20 * sum(shares):
+                break
+        return float(np.average(clouds, weights=shares[:len(clouds)]))
+
+    # use ThreadPoolExecutor to make multiple HTTP requests simultaneously (tile servers get fewer than the file storage)
+    failed_checks = []
+    max_workers = 16 if config["cloud_mask"] and config["cloud_mask"].get("direct") else 8
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+        cloud_results = list(executor.map(evaluate_cloud_cover, spatially_valid_images))
+
+    # one warning from the main thread (simultaneous warnings from the workers crash the Streamlit page)
+    if failed_checks:
+        st.warning(f"The local cloud check failed for {len(failed_checks)} image tiles (the tile server may be busy), so their overall cloud cover was used instead.")
+
+    # initialise list for images that pass all filters
+    filtered_images = []
+
+    # cycle through all images to perfom cloud filtering
+    for (tiles, _), cloud_pct in zip(spatially_valid_images, cloud_results):
+
+        # read time
+        dt = datetime.fromisoformat(tiles[0].properties["datetime"].replace("Z", "+00:00"))
 
         # only accept local cloud cover <20%
-        elif local_cloud_pct is not None:
-            if local_cloud_pct < 20: 
-                is_valid = True
-                status = "Valid"
-            else:
-                status = "Filtered (High Cloud Cover)"
-        
-        # global fallback
+        if cloud_pct is None or cloud_pct < 20:
+            status = "Valid"
+            filtered_images.append(tiles)
         else:
-            if item.properties.get("eo:cloud_cover", 100) < 20:
-                is_valid = True
-                status = "Valid"
-            else:
-                status = "Filtered (High Cloud Cover)"
-        
-        if is_valid:
-            filtered_items.append(item)
+            status = "Filtered (High Cloud Cover)"
 
-        # Use local_cloud_pct if it succeeded, otherwise fall back to the global eo:cloud_cover
-        final_cloud = local_cloud_pct if local_cloud_pct is not None else item.properties.get("eo:cloud_cover")
-        
         timeline_data.append({
             "Date": dt,
             "Status": status,
-            "Cloud Cover (%)": round(final_cloud, 1) if final_cloud is not None else None
+            "Cloud Cover (%)": round(cloud_pct, 1) if cloud_pct is not None else None
         })
 
     # --- PREDICT NEXT SATELLITE OVERPASS ---
@@ -447,8 +457,8 @@ def get_satellite_images(
     # close http session to free up system resources
     http_session.close()
 
-    # return all valid items for mapping and the timeline data
-    return filtered_items, timeline_data, upcoming_passes
+    # return all valid images (lists of tiles, largest city share first) for mapping and the timeline data
+    return filtered_images, timeline_data, upcoming_passes
 
 # hourly cloud cover forecast (%) at the city centre from Open-Meteo, keyed by UTC hour
 @st.cache_data(show_spinner=False, ttl="1h")
@@ -467,7 +477,7 @@ def get_cloud_forecast(lat: float, lon: float) -> Dict[datetime, float]:
 # funtion for filtering for the cloud cover over the city
 def get_local_cloud_cover(
     config: Dict[str, Any],
-    item_id: str,
+    item: Any,
     bbox: List[float],
     _session: Union[requests.Session, Any] = requests
     ) -> Optional[float]:
@@ -478,7 +488,14 @@ def get_local_cloud_cover(
         if cloud_mask is None:
             return None
 
-        stats = get_area_statistics(config, item_id, cloud_mask["asset"], bbox, {"categorical": "true"}, _session=_session)
+        if cloud_mask.get("direct"):
+            # EMPTY_DIR: don't list the whole bucket folder before opening the file
+            with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", GDAL_HTTP_TIMEOUT=10):
+                with Reader(item.assets[cloud_mask["asset"]].href) as src:
+                    band_stats = src.part(bbox, max_size=256).statistics(categorical=True)
+            stats = {"histogram": next(iter(band_stats.values())).histogram}
+        else:
+            stats = get_area_statistics(config, item.id, cloud_mask["asset"], bbox, {"categorical": "true"}, _session=_session)
 
         if stats:
             # categorical histogram: [[counts], [pixel values]]
@@ -490,7 +507,8 @@ def get_local_cloud_cover(
 
             # classification layer logic (e.g. Sentinel-2 SCL)
             if "classes" in cloud_mask:
-                cat_counts = {k: v for k, v in categories.items() if k in range(12)}
+                # class 0 is nodata
+                cat_counts = {k: v for k, v in categories.items() if k in range(1, 12)}
                 if not cat_counts:
                     return None
 
@@ -515,16 +533,10 @@ def get_local_cloud_cover(
 
                 return (cloud_pixels / total_pixels) * 100 if total_pixels > 0 else None
                     
-    # catch network-level issues (timeouts, dropped connections)
-    except RequestException as e:
-        st.warning(f"Network error during local cloud check: {e}")
-    # catch issues where the response isn't valid JSON
-    except JSONDecodeError:
-        st.warning(f"Received invalid JSON data from STAC API for item {item_id}")
-    # catch issues where the dictionary structure doesn't match expectations
-    except KeyError as e:
-        st.warning(f"Unexpected data structure received: missing key {e}")
-        
+    # network issues, invalid JSON or an unexpected structure: the caller falls back to the global cloud cover
+    except (RequestException, JSONDecodeError, KeyError, RasterioError, RioTilerError):
+        pass
+
     return None
 
 # function for stretching histogram to ensure adequate brightness

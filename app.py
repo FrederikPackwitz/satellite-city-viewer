@@ -448,9 +448,9 @@ if city_name and data_source:
         city_geom = city_gdf.geometry.unary_union
 
         # get satellite imagery
-        items, timeline_data, upcoming_passes = get_satellite_images(config, bbox, city_geom)
-        
-        if items:
+        images, timeline_data, upcoming_passes = get_satellite_images(config, bbox, city_geom)
+
+        if images:
 
             # create map and align with the central point of the city
             center_lat = city_gdf.geometry.centroid.y.iloc[0]
@@ -468,7 +468,7 @@ if city_name and data_source:
                 return datetime.strptime(date_str, "%Y-%m-%d").strftime("%d-%m-%Y")
 
             # add time selection
-            image_options = {item.properties["datetime"][:10]: item for item in items}
+            image_options = {tiles[0].properties["datetime"][:10]: tiles for tiles in images}
             options_list = sorted(image_options.keys(), reverse=True)
 
             selected_date = col3.selectbox(
@@ -484,14 +484,14 @@ if city_name and data_source:
                 st.session_state["time_machine"] = False
             time_machine = col4.toggle("Time machine", key="time_machine", disabled=not compare)
 
-            # shown images as (date, config, item)
+            # shown images as (date, config, tiles)
             shown = [(selected_date, config, image_options[selected_date])]
             if time_machine:
                 first_year, last_year = TIME_MACHINE_CONFIG["years"]
                 compare_year = year_col.selectbox("Which year?", options=list(range(last_year, first_year - 1, -1)), key="compare_year")
-                hist_items, hist_timeline, _ = get_satellite_images(TIME_MACHINE_CONFIG, bbox, city_geom, year=compare_year)
+                hist_images, hist_timeline, _ = get_satellite_images(TIME_MACHINE_CONFIG, bbox, city_geom, year=compare_year)
                 compare_config = TIME_MACHINE_CONFIG
-                compare_images = {item.properties["datetime"][:10]: item for item in hist_items}
+                compare_images = {tiles[0].properties["datetime"][:10]: tiles for tiles in hist_images}
                 if not compare_images:
                     st.warning(f"No clear Landsat 4-5 image found in {compare_year}!")
             elif compare:
@@ -516,10 +516,10 @@ if city_name and data_source:
             shown.sort(key=lambda s: s[0])
             compare = len(shown) > 1
             shown_dates = [date for date, _, _ in shown]
-            shown_items = [item for _, _, item in shown]
+            shown_items = [tiles[0] for _, _, tiles in shown]
 
             # fetch min/max values of the current source (shared across both dates, so colours stay comparable)
-            stretch_values = [get_auto_stretch_values(config, item.id, bbox) for _, cfg, item in shown if cfg is config]
+            stretch_values = [get_auto_stretch_values(config, tiles[0].id, bbox) for _, cfg, tiles in shown if cfg is config]
             auto_min = min(v[0] for v in stretch_values)
             auto_max = max(v[1] for v in stretch_values)
 
@@ -564,17 +564,23 @@ if city_name and data_source:
                 return f"{TILERS[cfg['tiler']]['tiles']}?{urllib.parse.urlencode(params, doseq=True)}"
 
             # tile layers per date: true colour (if configured) below the data layer
-            def build_layers(cfg, item, date):
+            def build_layers(cfg, tiles, date):
                 layer_args = {"attr": cfg["attribution"], "overlay": True, "max_zoom": 30, "max_native_zoom": 30}
                 layers = []
+
+                # the group gives all tiles of an image a single entry in the layer menu
+                def add_tiles(build_url, name):
+                    group = folium.FeatureGroup(name=name).add_to(m)
+                    for item in tiles:
+                        west, south, east, north = item.bbox
+                        layers.append(folium.TileLayer(tiles=build_url(cfg, item.id), bounds=[[south, west], [north, east]], **layer_args).add_to(group))
+
                 if cfg["cloud_fill"]:
-                    layers.append(folium.TileLayer(tiles=build_fill_url(cfg, item.id), name=f"True color (clouds): {date}", **layer_args))
-                layers.append(folium.TileLayer(tiles=build_tile_url(cfg, item.id), name=f"{cfg.get('name', data_source)}: {date}", **layer_args))
+                    add_tiles(build_fill_url, f"True color (clouds): {date}")
+                add_tiles(build_tile_url, f"{cfg.get('name', data_source)}: {date}")
                 return layers
 
-            layers_per_date = [build_layers(cfg, item, date) for date, cfg, item in shown]
-            for layer in sum(layers_per_date, []):
-                layer.add_to(m)
+            layers_per_date = [build_layers(cfg, tiles, date) for date, cfg, tiles in shown]
 
             if compare:
                 # swipe map: the tile layers of each date on one side, separated by a draggable vertical slider
@@ -946,6 +952,9 @@ if city_name and data_source:
                 
                 # render the HTML directly into the Streamlit app
                 st.markdown(legend_html, unsafe_allow_html=True)
+
+        elif timeline_data and all(row["Status"] in ("Filtered (Low Area Coverage)", "Predicted Overpass") for row in timeline_data):
+            st.warning("Images were found in the last 6 months, but none of them covers at least 80% of the city area!")
 
         else:
             st.warning("No clear images found in the last 6 months!")

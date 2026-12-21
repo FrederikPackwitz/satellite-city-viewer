@@ -4,7 +4,7 @@ Satellite City Viewer is a Streamlit application that displays recent satellite 
 **Try the Web-App:**  [![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://satellite-city-viewer.streamlit.app)
 
 ## How does the filtering work?
-The purpose of this app is to only show satellite images that cover a given city sufficiently. Therefore, only tiles that cover at least 80% of the city area are included. 
+The purpose of this app is to only show satellite images that cover a given city sufficiently. Therefore, only images that cover at least 80% of the city area are included. Sentinel-2 images are delivered in tiles of about 110 x 110 km, so all tiles from the same overpass are combined into one image first. 
 Additionally, only images where the overall cloud cover is less than 60% and the local cloud cover within a bounding box around the city is less than 20% are used. This filter is only applied to the RGB and thermal infrared data, as SAR passes through clouds. In the thermal infrared images, the remaining clouds and cloud shadows are replaced by the true color image of the same Landsat scene, so they can't be mistaken for cold ground.
 The historical images of the time machine pass the same filters, but only for the chosen year, so that the APIs don't have to check decades of images at once.
 

@@ -8,4 +8,6 @@ requests
 pystac-client
 geopandas
 shapely
+rasterio
+rio-tiler
 urllib3
