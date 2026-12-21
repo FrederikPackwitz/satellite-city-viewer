@@ -99,6 +99,31 @@ DATA_CONFIG = {
     }
 }
 
+# historical true color images for the time machine (searched one year at a time)
+TIME_MACHINE_CONFIG = {
+    "name": "Landsat 4-5 (true colour)",
+    "catalog_url": "https://planetarycomputer.microsoft.com/api/stac/v1",
+    "collection": "landsat-c2-l2",
+    "platforms": ["landsat-4", "landsat-5"],
+    "years": (1984, 2011),
+    "assets": ["red", "green", "blue"],
+    "colormap": None,
+    "tiler": "planetary",
+    "max_global_cloud": 60,
+    # TM has no cirrus band, the other bits match Landsat 8-9
+    "cloud_mask": {"asset": "qa_pixel", "bitmask": 30},
+    "cloud_fill": None,
+    "repeat_cycle_days": 16,
+    # surface reflectance 0-24% (DN * 0.0000275 - 0.2)
+    "rescale": "7300,16000",
+    "color_formula": "gamma RGB 1.3 saturation 1.2",
+    "expression": None,
+    "nodata": 0,
+    "stretch_fallback": (0, 65535),
+    "legend": None,
+    "attribution": "Data: USGS/NASA, Tiles: Microsoft Planetary Computer"
+}
+
 # function for building the item-specific query parameters of the tile server
 def get_item_params(config: Dict[str, Any], item_id: str) -> Dict[str, str]:
     if config["tiler"] == "planetary":
@@ -227,13 +252,17 @@ def get_city_suggestions(search_term: str) -> List[str]:
 def get_satellite_images(
     config: Dict[str, Any],
     bbox: List[float],
-    _city_geom: BaseGeometry
+    _city_geom: BaseGeometry,
+    year: Optional[int] = None
     ) -> List[Any]:
 
-    # get the time range
-    end_date = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-    start_date = end_date - timedelta(days=180)
-    time_range = f"{start_date.strftime('%Y-%m-%d')}/{end_date.strftime('%Y-%m-%d')}"
+    # get the time range (a whole year for the time machine)
+    if year:
+        time_range = f"{year}-01-01/{year}-12-31"
+    else:
+        end_date = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        start_date = end_date - timedelta(days=180)
+        time_range = f"{start_date.strftime('%Y-%m-%d')}/{end_date.strftime('%Y-%m-%d')}"
     
     # open catalog
     catalog = Client.open(config["catalog_url"], headers=HEADERS)
@@ -250,6 +279,10 @@ def get_satellite_images(
     # only apply the cloud cover query if the data source is affected by clouds
     if config["max_global_cloud"] is not None:
         search_params["query"] = {"eo:cloud_cover": {"lt": config["max_global_cloud"]}}
+
+    # only the configured satellites of a shared collection (e.g. no Landsat 7 stripes)
+    if config.get("platforms"):
+        search_params.setdefault("query", {})["platform"] = {"in": config["platforms"]}
 
     # search catalogue
     search = catalog.search(**search_params)
@@ -389,7 +422,8 @@ def get_satellite_images(
     now = datetime.now(timezone.utc)
     forecast_end = now + timedelta(days=FORECAST_DAYS)
 
-    for item in items:
+    # no predictions for historical years
+    for item in items if not year else []:
         pass_time = datetime.fromisoformat(item.properties["datetime"].replace("Z", "+00:00"))
 
         # Fast-forward this specific orbital track until it enters the future

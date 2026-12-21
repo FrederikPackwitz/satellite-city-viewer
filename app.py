@@ -24,6 +24,7 @@ from pathlib import Path
 # --- CUSTOM ENGINE LIBRARIES ---
 from utils import (
     DATA_CONFIG,
+    TIME_MACHINE_CONFIG,
     TILERS,
     FORECAST_DAYS,
     get_item_params,
@@ -97,21 +98,27 @@ st.markdown("""
 
         /* smoothly resize the columns when the compare date selector appears */
         div[data-testid="stColumn"] {
-            transition: flex 0.4s ease, width 0.4s ease, margin-left 0.4s ease;
+            transition: flex 0.4s ease, width 0.4s ease, min-width 0.4s ease, margin-left 0.4s ease;
         }
 
-        /* hide the compare date column on narrow (stacked) screens while the toggle is off */
+        /* both toggles side by side in one column, so they always stay together */
+        div[data-testid="stColumn"]:has(.st-key-compare) > div[data-testid="stVerticalBlock"] {
+            flex-direction: row;
+        }
+
+        /* hide the compare date and year columns on narrow (stacked) screens while their toggles are off */
         @media (max-width: 639px) {
-            div[data-testid="stHorizontalBlock"]:has(.st-key-compare input:not(:checked)) > div[data-testid="stColumn"]:nth-child(4) {
+            div[data-testid="stHorizontalBlock"]:has(.st-key-compare input:not(:checked)) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)),
+            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine input:not(:checked)) > div[data-testid="stColumn"]:nth-child(5) {
                 display: none;
             }
         }
 
-        /* keep the "Compare with" label on one line and clip it while its column slides open */
-        div[data-testid="stHorizontalBlock"]:has(.st-key-compare) > div[data-testid="stColumn"]:nth-child(4) {
+        /* keep the "Compare with" and "Which year?" labels on one line and clip them while their columns slide open */
+        div[data-testid="stHorizontalBlock"]:has(.st-key-compare) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)) {
             overflow: hidden;
         }
-        div[data-testid="stHorizontalBlock"]:has(.st-key-compare) > div[data-testid="stColumn"]:nth-child(4) [data-testid="stWidgetLabel"] * {
+        div[data-testid="stHorizontalBlock"]:has(.st-key-compare) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)) [data-testid="stWidgetLabel"] * {
             white-space: nowrap;
         }
 
@@ -121,16 +128,28 @@ st.markdown("""
                 flex-wrap: nowrap;
             }
 
-            /* lock the compare toggle to the right edge with a fixed width, so only the other boxes resize */
+            /* lock the toggles to the right edge with a fixed width, so only the other boxes resize */
             div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:has(.st-key-compare) {
                 flex: 0 0 auto;
                 width: auto;
+                margin-left: auto;
                 white-space: nowrap;
             }
 
-            /* collapse the compare date column (and its gap) directly on the toggle state, so it slides as soon as it is clicked */
-            div[data-testid="stHorizontalBlock"]:has(.st-key-compare input:not(:checked)) > div[data-testid="stColumn"]:nth-child(4) {
+            /* the top row wraps onto a second line instead of squeezing the boxes */
+            div[data-testid="stHorizontalBlock"]:has(.st-key-compare) {
+                flex-wrap: wrap;
+            }
+            div[data-testid="stHorizontalBlock"]:has(.st-key-compare) > div[data-testid="stColumn"]:not(:has(.st-key-compare)) {
+                flex: 1 1 8.5rem;
+                min-width: 8.5rem;
+            }
+
+            /* collapse the compare date and year columns (and their gaps) directly on the toggle state, so they slide as soon as it is clicked */
+            div[data-testid="stHorizontalBlock"]:has(.st-key-compare input:not(:checked)) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)),
+            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine input:not(:checked)) > div[data-testid="stColumn"]:nth-child(5) {
                 flex: 0 0 0px;
+                min-width: 0;
                 margin-left: -1rem;
             }
         }
@@ -280,8 +299,8 @@ if (!window.menuCloseAnimation) {
 """, unsafe_allow_javascript=True)
 
 st.title("Satellite City Viewer")
-# the column for the second date always exists (so the toggle never moves), but is collapsed by CSS while the toggle is off
-col1, col2, col3, compare_col, col4 = st.columns([3, 3, 3, 3, 2], vertical_alignment="bottom")
+# the columns for the second date and the year always exist (so the toggles never move), but are collapsed by CSS while the toggles are off
+col1, col2, col3, compare_col, year_col, col4 = st.columns([3, 3, 3, 3, 3, 4], vertical_alignment="bottom")
 
 # split README.md into sections by "## " headings so the sidebar text has a single source
 def load_readme_sections() -> dict:
@@ -330,6 +349,7 @@ with st.sidebar:
     2. type your desired city in the search box and pick a suggestion (or press Enter to search exactly what you typed)
     3. choose your desired date in the menu box on the right
     4. optionally switch on *Compare dates*, pick a second date and drag the slider on the map
+    5. for a look into the past, also switch on *Time machine* and pick a year between 1984 and 2011
     """, icon=":material/info:")
             
     for heading in ["How does the filtering work?", "Where does the data come from?", "How is the app built?"]:
@@ -458,77 +478,101 @@ if city_name and data_source:
                 index=0
             )
 
-            # before/after comparison with a second date
-            compare = col4.toggle("Compare dates", key="compare", disabled=len(options_list) < 2) and len(options_list) > 1
-            shown_dates = [selected_date]
+            # before/after comparison with a second date, from the last 6 months or (time machine) a past year
+            compare = col4.toggle("Compare dates", key="compare")
+            if not compare:
+                st.session_state["time_machine"] = False
+            time_machine = col4.toggle("Time machine", key="time_machine", disabled=not compare)
+
+            # shown images as (date, config, item)
+            shown = [(selected_date, config, image_options[selected_date])]
+            if time_machine:
+                first_year, last_year = TIME_MACHINE_CONFIG["years"]
+                compare_year = year_col.selectbox("Which year?", options=list(range(last_year, first_year - 1, -1)), key="compare_year")
+                hist_items, hist_timeline, _ = get_satellite_images(TIME_MACHINE_CONFIG, bbox, city_geom, year=compare_year)
+                compare_config = TIME_MACHINE_CONFIG
+                compare_images = {item.properties["datetime"][:10]: item for item in hist_items}
+                if not compare_images:
+                    st.warning(f"No clear Landsat 4-5 image found in {compare_year}!")
+            elif compare:
+                compare_config = config
+                compare_images = {d: image_options[d] for d in options_list if d != selected_date}
+                if not compare_images:
+                    st.info("Only one clear image in the last 6 months. Switch on the *Time machine* to compare it with the past.")
+
             if compare:
-                compare_options = [d for d in options_list if d != selected_date]
+                compare_options = sorted(compare_images.keys(), reverse=True)
                 compare_date = compare_col.selectbox(
                     "Compare with:",
                     options=compare_options,
                     format_func=format_date_display,
-                    index=len(compare_options) - 1
+                    index=0 if time_machine or not compare_options else len(compare_options) - 1,
+                    disabled=not compare_options
                 )
-                # older date on the left (before), newer on the right (after)
-                shown_dates = sorted([selected_date, compare_date])
+                if compare_date:
+                    shown.append((compare_date, compare_config, compare_images[compare_date]))
 
-            shown_items = [image_options[d] for d in shown_dates]
+            # older date on the left (before), newer on the right (after)
+            shown.sort(key=lambda s: s[0])
+            compare = len(shown) > 1
+            shown_dates = [date for date, _, _ in shown]
+            shown_items = [item for _, _, item in shown]
 
-            # fetch min/max values (shared across both dates, so colours stay comparable)
-            stretch_values = [get_auto_stretch_values(config, item.id, bbox) for item in shown_items]
+            # fetch min/max values of the current source (shared across both dates, so colours stay comparable)
+            stretch_values = [get_auto_stretch_values(config, item.id, bbox) for _, cfg, item in shown if cfg is config]
             auto_min = min(v[0] for v in stretch_values)
             auto_max = max(v[1] for v in stretch_values)
 
-            def build_tile_url(item_id):
+            def build_tile_url(cfg, item_id):
                 # construct TiTiler URL parameters
-                params = get_item_params(config, item_id)
+                params = get_item_params(cfg, item_id)
 
                 # cloud pixels are 0 and lie outside every colour interval, so the tiler draws them transparent
-                if config["cloud_fill"]:
-                    params["expression"] = get_cloud_masked_expression(config)
+                if cfg["cloud_fill"]:
+                    params["expression"] = get_cloud_masked_expression(cfg)
                     params["asset_as_band"] = "true"
-                    cmap = plt.get_cmap(config["colormap"])
+                    cmap = plt.get_cmap(cfg["colormap"])
                     steps = 128
                     edges = [round(auto_min + (auto_max - auto_min) * i / steps) for i in range(steps + 1)]
                     edges[0], edges[-1] = 1, 65536
                     intervals = [[[edges[i], edges[i + 1]], [round(c * 255) for c in cmap(i / (steps - 1))]] for i in range(steps)]
                     params["colormap"] = json.dumps(intervals, separators=(",", ":"))
-                    return f"{TILERS[config['tiler']]['tiles']}?{urllib.parse.urlencode(params)}"
+                    return f"{TILERS[cfg['tiler']]['tiles']}?{urllib.parse.urlencode(params)}"
 
                 # apply fixed stretch from config if given, otherwise dynamic stretch
-                params["rescale"] = config["rescale"] or f"{auto_min},{auto_max}"
-                if config["color_formula"]:
-                    params["color_formula"] = config["color_formula"]
+                params["rescale"] = cfg["rescale"] or f"{auto_min},{auto_max}"
+                if cfg["color_formula"]:
+                    params["color_formula"] = cfg["color_formula"]
 
                 # add assets (TiTiler expects repeated parameters for lists, which doseq handles)
-                params["assets"] = config["assets"]
-                if config["expression"]:
-                    params["expression"] = config["expression"]
+                params["assets"] = cfg["assets"]
+                if cfg["expression"]:
+                    params["expression"] = cfg["expression"]
                     params["asset_as_band"] = "true"
 
                 # add colormap if specified in the configuration
-                if len(config["assets"]) == 1 and config.get("colormap"):
-                    params["colormap_name"] = config["colormap"]
+                if len(cfg["assets"]) == 1 and cfg.get("colormap"):
+                    params["colormap_name"] = cfg["colormap"]
 
                 # build final URL
-                return f"{TILERS[config['tiler']]['tiles']}?{urllib.parse.urlencode(params, doseq=True)}"
+                return f"{TILERS[cfg['tiler']]['tiles']}?{urllib.parse.urlencode(params, doseq=True)}"
 
             # true colour image of the same scene, shown below the masked clouds
-            def build_fill_url(item_id):
-                params = get_item_params(config, item_id)
-                params.update({"assets": config["cloud_fill"]["assets"], "color_formula": config["cloud_fill"]["color_formula"], "nodata": 0})
-                return f"{TILERS[config['tiler']]['tiles']}?{urllib.parse.urlencode(params, doseq=True)}"
+            def build_fill_url(cfg, item_id):
+                params = get_item_params(cfg, item_id)
+                params.update({"assets": cfg["cloud_fill"]["assets"], "color_formula": cfg["cloud_fill"]["color_formula"], "nodata": 0})
+                return f"{TILERS[cfg['tiler']]['tiles']}?{urllib.parse.urlencode(params, doseq=True)}"
 
             # tile layers per date: true colour (if configured) below the data layer
-            def build_layers(item, date):
-                layer_args = {"attr": config["attribution"], "overlay": True, "max_zoom": 30, "max_native_zoom": 30}
+            def build_layers(cfg, item, date):
+                layer_args = {"attr": cfg["attribution"], "overlay": True, "max_zoom": 30, "max_native_zoom": 30}
                 layers = []
-                if config["cloud_fill"]:
-                    layers.append(folium.TileLayer(tiles=build_fill_url(item.id), name=f"True color (clouds): {date}", **layer_args))
-                layers.append(folium.TileLayer(tiles=build_tile_url(item.id), name=f"{data_source}: {date}", **layer_args))
+                if cfg["cloud_fill"]:
+                    layers.append(folium.TileLayer(tiles=build_fill_url(cfg, item.id), name=f"True color (clouds): {date}", **layer_args))
+                layers.append(folium.TileLayer(tiles=build_tile_url(cfg, item.id), name=f"{cfg.get('name', data_source)}: {date}", **layer_args))
                 return layers
 
-            layers_per_date = [build_layers(item, date) for item, date in zip(shown_items, shown_dates)]
+            layers_per_date = [build_layers(cfg, item, date) for date, cfg, item in shown]
             for layer in sum(layers_per_date, []):
                 layer.add_to(m)
 
@@ -794,59 +838,69 @@ if city_name and data_source:
                     if row["Status"] == "Predicted Overpass":
                         row["Cloud Cover (%)"] = pass_clouds.get(row["Date"])
 
-            df = pd.DataFrame(timeline_data)
+            def show_timeline_chart(timeline_data):
+                df = pd.DataFrame(timeline_data)
 
-            # format cloud cover to be a readable string instead of a float/NaN
-            df["Cloud Cover (%)"] = df["Cloud Cover (%)"].apply(
-                lambda x: f"{x}%" if pd.notnull(x) else "N/A"
-            )
-            is_forecast = (df["Status"] == "Predicted Overpass") & (df["Cloud Cover (%)"] != "N/A")
-            df.loc[is_forecast, "Cloud Cover (%)"] += " (forecast)"
+                # format cloud cover to be a readable string instead of a float/NaN
+                df["Cloud Cover (%)"] = df["Cloud Cover (%)"].apply(
+                    lambda x: f"{x}%" if pd.notnull(x) else "N/A"
+                )
+                is_forecast = (df["Status"] == "Predicted Overpass") & (df["Cloud Cover (%)"] != "N/A")
+                df.loc[is_forecast, "Cloud Cover (%)"] += " (forecast)"
 
-            # highlight the dates currently displayed on the map
-            is_shown = (df["Status"] == "Valid") & df["Date"].apply(lambda d: d.strftime("%Y-%m-%d")).isin(shown_dates)
-            df.loc[is_shown, "Status"] = "Shown on Map"
+                # highlight the dates currently displayed on the map
+                is_shown = (df["Status"] == "Valid") & df["Date"].apply(lambda d: d.strftime("%Y-%m-%d")).isin(shown_dates)
+                df.loc[is_shown, "Status"] = "Shown on Map"
 
-            # map statuses to distinct colors
-            domain = ["Shown on Map", "Valid", "Filtered (Low Area Coverage)", "Filtered (High Cloud Cover)", "Predicted Overpass"]
-            range_ = ["#2ca02c", "#1f77b4", "#d3d3d3", "#a9a9a9", "#ff7f0e"] # Green, blue, light grey, dark grey, orange
-            
-            # build the interactive chart
-            chart = alt.Chart(df).mark_tick(
-                thickness=5,
-                size=40,
-                opacity=0.9
-            ).encode(
-                x=alt.X(
-                    'Date:T', 
-                    title=None,
-                    scale=alt.Scale(range=[20, {"expr": "width - 20"}]),
-                    axis=alt.Axis(
-                        offset=15, 
-                        labelPadding=5,
-                        format="%B",
-                        tickCount="month",
-                        labelAlign="left",  # start text exactly on the 1st of the month
-                    )
-                ),
-                color=alt.Color(
-                    'Status:N', 
-                    scale=alt.Scale(domain=domain, range=range_), 
-                    legend=alt.Legend(
-                        title="Overpass Status", 
-                        titleFontSize=20,
-                        titleFontWeight=600,
-                        orient="bottom",
-                        labelLimit=0,
-                        fillColor="rgba(128, 128, 128, 0.07)",
-                        cornerRadius=10,
-                        padding=12
-                    )
-                ),
-                tooltip=['Date:T', 'Status:N', 'Cloud Cover (%):N']
-            ).properties(height=140)
+                # map statuses to distinct colors (no forecast in historical years)
+                domain = ["Shown on Map", "Valid", "Filtered (Low Area Coverage)", "Filtered (High Cloud Cover)", "Predicted Overpass"]
+                range_ = ["#2ca02c", "#1f77b4", "#d3d3d3", "#a9a9a9", "#ff7f0e"] # Green, blue, light grey, dark grey, orange
+                if not (df["Status"] == "Predicted Overpass").any():
+                    domain, range_ = domain[:-1], range_[:-1]
 
-            st.altair_chart(chart, width="stretch")
+                # build the interactive chart
+                chart = alt.Chart(df).mark_tick(
+                    thickness=5,
+                    size=40,
+                    opacity=0.9
+                ).encode(
+                    x=alt.X(
+                        'Date:T',
+                        title=None,
+                        scale=alt.Scale(range=[20, {"expr": "width - 20"}]),
+                        axis=alt.Axis(
+                            offset=15,
+                            labelPadding=5,
+                            format="%B",
+                            tickCount="month",
+                            labelAlign="left",  # start text exactly on the 1st of the month
+                        )
+                    ),
+                    color=alt.Color(
+                        'Status:N',
+                        scale=alt.Scale(domain=domain, range=range_),
+                        legend=alt.Legend(
+                            title="Overpass Status",
+                            titleFontSize=20,
+                            titleFontWeight=600,
+                            orient="bottom",
+                            labelLimit=0,
+                            fillColor="rgba(128, 128, 128, 0.07)",
+                            cornerRadius=10,
+                            padding=12
+                        )
+                    ),
+                    tooltip=['Date:T', 'Status:N', 'Cloud Cover (%):N']
+                ).properties(height=140)
+
+                st.altair_chart(chart, width="stretch")
+
+            show_timeline_chart(timeline_data)
+
+            # overpasses of the time machine year (explains why a date is missing)
+            if time_machine and hist_timeline:
+                st.subheader(f"Landsat 4-5 Overpasses in {compare_year}")
+                show_timeline_chart(hist_timeline)
 
             # --- TEMPERATURE SCALE ---
             
