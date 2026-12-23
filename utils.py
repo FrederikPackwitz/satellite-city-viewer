@@ -15,12 +15,15 @@ from rio_tiler.errors import RioTilerError
 from rio_tiler.io import Reader
 # --- SYSTEM & CONCURRENCY LIBRARIES ---
 import concurrent.futures
+import logging
 # --- TIME LIBRARIES ---
 from datetime import datetime, timedelta, timezone
 # --- STREAMLIT ---
 import streamlit as st
 # --- TYPE HINTING ---
 from typing import Tuple, List, Dict, Union, Optional, Any
+
+logger = logging.getLogger(__name__)
 
 # identifies the app to API operators (Nominatim, Photon, tilers)
 HEADERS = {"User-Agent": "SatelliteCityViewer/1.0 (https://satellite-city-viewer.streamlit.app)"}
@@ -189,6 +192,25 @@ def get_area_statistics(
     # band key differs per tiler ("lwir11_b1", "b1", ...), so take the first one
     return next(iter(response.json()["properties"]["statistics"].values()), None)
 
+# fallback if Nominatim fails: Photon finds the city, OpenStreetMap France has its outline (same format as Nominatim)
+def get_city_fallback(city_name: str) -> List[Dict[str, Any]]:
+    params = {"q": city_name, "limit": 1, "layer": "city", "lang": "en"}
+    response = requests.get("https://photon.komoot.io/api/", params=params, headers=HEADERS, timeout=10)
+    response.raise_for_status()
+
+    results = []
+    for feature in response.json()["features"]:
+        props = feature["properties"]
+        geojson = feature["geometry"]
+        # only relations have an outline, everything else stays a point and gets buffered
+        if props["osm_type"] == "R":
+            params = {"id": props["osm_id"], "params": 0}
+            outline = requests.get("https://polygons.openstreetmap.fr/get_geojson.py", params=params, headers=HEADERS, timeout=10)
+            if outline.ok:
+                geojson = outline.json()
+        results.append({"display_name": props["name"], "geojson": geojson})
+    return results
+
 # function for getting city borders as GeoDataFrame
 @st.cache_data(show_spinner="Retrieving city borders...")
 def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float], bool]:
@@ -196,15 +218,21 @@ def get_city_borders(city_name: str) -> Tuple[gpd.GeoDataFrame, List[float], boo
         # call Nominatim and ask for GeoJSON geometry
         url = "https://nominatim.openstreetmap.org/search"
         params = {
-            "q": city_name, 
-            "format": "json", 
-            "limit": 1, 
-            "polygon_geojson": 1 
+            "q": city_name,
+            "format": "json",
+            "limit": 1,
+            "polygon_geojson": 1
         }
-        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
-        response.raise_for_status()
-        data = response.json()
-        
+        response = None
+        try:
+            response = requests.get(url, params=params, headers=HEADERS, timeout=10)
+            response.raise_for_status()
+            data = response.json()
+        except RequestException as e:
+            reply = e if response is None else f"status {response.status_code}, {response.text[:500]!r}"
+            logger.warning(f"Nominatim failed, using fallback: {reply}")
+            data = get_city_fallback(city_name)
+
         if not data:
             return None, None, False
 

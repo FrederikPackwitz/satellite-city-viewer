@@ -477,7 +477,7 @@ if city_name and data_source:
     try:
         city_gdf, bbox, is_buffered = get_city_borders(city_name)
     except requests.RequestException as e:
-        st.error(f"The city search (Nominatim) is not reachable right now: {e}")
+        st.error(f"The city search is not working right now: {e}")
         st.stop()
 
     if city_gdf is None or bbox is None:

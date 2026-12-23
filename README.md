@@ -14,7 +14,7 @@ The upcoming overpasses for the next 16 days are predicted from the repeat cycle
 
 ## How is the app built?
 The base for this application is formed by the open-source framework [Streamlit](https://streamlit.io), which makes building web apps from Python scripts possible. Within this Streamlit page, the geospatial visualisation is managed by the Python package [leafmap](https://leafmap.org) more specifically, by the folium backend integrated in leafmap. 
-The city suggestions while typing come from the [Photon API](https://photon.komoot.io) by Komoot (shown with the [streamlit-searchbox](https://github.com/m-wrzr/streamlit-searchbox) component), and the retrieval of administrative borders is carried out by the [Nominatim API](https://nominatim.org) of OpenStreetMap.
+The city suggestions while typing come from the [Photon API](https://photon.komoot.io) by Komoot (shown with the [streamlit-searchbox](https://github.com/m-wrzr/streamlit-searchbox) component), and the retrieval of administrative borders is carried out by the [Nominatim API](https://nominatim.org) of OpenStreetMap. If Nominatim is not available, Photon finds the city and [OpenStreetMap France](https://polygons.openstreetmap.fr) provides its borders.
 
 ## How to contribute?
 Everybody is welcome to file issues, suggest changes or develop completely new features. I'm open for collaboration! :smile:
