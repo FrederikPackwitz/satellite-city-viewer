@@ -1,15 +1,15 @@
 # :artificial_satellite: About Satellite City Viewer
-Satellite City Viewer is a Streamlit application that displays recent satellite imagery for a city of choice. Currently, RGB images from Sentinel-2, Synthetic Aperture Radar (SAR) images from Sentinel-1, and Thermal Infrared images from Landsat 8 and 9 are available. With the time machine, any of these images can be compared with a second image from the last 6 months or with a true color image from a past year: Landsat 4 and 5 (1984-2011), Landsat 8 (2013-2017) or Sentinel-2 (since 2018).
+Satellite City Viewer is a Streamlit application that displays recent satellite imagery for a city of choice. Currently, RGB images from Sentinel-2, Synthetic Aperture Radar (SAR) images from Sentinel-1, and Thermal Infrared images from Landsat 8 and 9 are available. With the time machine, any of these images can be compared with a second image from the last 6 months or with a true color image from a past year: Landsat 4 and 5 (1984-2011), Landsat 8 (2013-2014) or Sentinel-2 (since 2015).
  
 **Try the Web-App:**  [![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://satellite-city-viewer.streamlit.app)
 
 ## How does the filtering work?
 The purpose of this app is to only show satellite images that cover a given city sufficiently. Therefore, only images that cover at least 80% of the city area are included. Sentinel-2 images are delivered in tiles of about 110 x 110 km, so all tiles from the same overpass are combined into one image first. 
 Additionally, only images where the overall cloud cover is less than 60% and the local cloud cover within a bounding box around the city is less than 20% are used. This filter is only applied to the RGB and thermal infrared data, as SAR passes through clouds. In the thermal infrared images, the remaining clouds and cloud shadows are replaced by the true color image of the same Landsat scene, so they can't be mistaken for cold ground.
-The historical images of the time machine pass the same filters, but only for the chosen year, so that the APIs don't have to check decades of images at once. The year 2012 is missing, because none of these satellites took images then.
+The historical images of the time machine pass the same filters, but only for the chosen year, so that the APIs don't have to check decades of images at once. Each year uses the satellite with the highest spatial resolution (10 m for Sentinel-2, 30 m for Landsat). If Sentinel-2 has no clear image between 2015 and 2017, Landsat 8 is used instead. The year 2012 is missing, because none of these satellites took images then.
 
 ## Where does the data come from?
-All displayed data is acquired from SpatioTemporal Asset Catalogs (STAC). The images from Sentinel-2 are acquired from the [Earthsearch Catalog](https://element84.com/earth-search/) by Element84, and the terrain-corrected Sentinel-1 data (RTC) and the data from Landsat 4-5 and 8-9 are streamed using the API of the [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com).
+All displayed data is acquired from SpatioTemporal Asset Catalogs (STAC). The images from Sentinel-2 are acquired from the [Earthsearch Catalog](https://element84.com/earth-search/) by Element84, and the terrain-corrected Sentinel-1 data (RTC), the data from Landsat 4-5 and 8-9 and the Sentinel-2 images of 2015-2017 and 2022 are streamed using the API of the [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com).
 The upcoming overpasses for the next 16 days are predicted from the repeat cycle of each satellite and combined with the hourly cloud cover forecast of [Open-Meteo](https://open-meteo.com) to show when the next clear image is likely.
 
 ## How is the app built?

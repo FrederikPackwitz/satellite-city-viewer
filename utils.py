@@ -129,12 +129,31 @@ LANDSAT_4_5_CONFIG = {
     "attribution": "Data: USGS/NASA, Tiles: Microsoft Planetary Computer"
 }
 
-# the chosen year decides the satellite (None = up to the current year, no satellite covers 2012)
+SENTINEL_2_CONFIG = {**DATA_CONFIG["Sentinel-2 (visual)"], "name": "Sentinel-2 (true colour)"}
+
+# for the years with almost no Sentinel-2 images in the Earth Search catalog
+SENTINEL_2_PLANETARY_CONFIG = {
+    **SENTINEL_2_CONFIG,
+    "catalog_url": "https://planetarycomputer.microsoft.com/api/stac/v1",
+    "collection": "sentinel-2-l2a",
+    "assets": ["B04", "B03", "B02"],
+    "tiler": "planetary",
+    # check_coverage: many footprints of 2015-2016 are larger than the actual image
+    "cloud_mask": {"asset": "SCL", "classes": [8, 9, 10], "check_coverage": True},
+    # images before processing baseline 04.00 (January 2022) don't have the +1000 offset
+    "rescale_without_offset": "100,2500",
+    "attribution": "Data: ESA Copernicus, Tiles: Microsoft Planetary Computer"
+}
+
+# the chosen year decides the satellite, sharpest first: later entries of the same year are only used if there is no clear image
+# (None = up to the current year, 2012 only has striped Landsat 7 images)
 TIME_MACHINE_CONFIGS = [
     LANDSAT_4_5_CONFIG,
+    {**SENTINEL_2_PLANETARY_CONFIG, "years": (2015, 2017)},
     {**LANDSAT_4_5_CONFIG, "name": "Landsat 8 (true colour)", "platforms": ["landsat-8"], "years": (2013, 2017)},
-    # the catalog has almost no Sentinel-2 images before 2018
-    {**DATA_CONFIG["Sentinel-2 (visual)"], "name": "Sentinel-2 (true colour)", "years": (2018, None)}
+    {**SENTINEL_2_CONFIG, "years": (2018, 2021)},
+    {**SENTINEL_2_PLANETARY_CONFIG, "years": (2022, 2022)},
+    {**SENTINEL_2_CONFIG, "years": (2023, None)}
 ]
 
 # function for building the item-specific query parameters of the tile server
@@ -421,6 +440,8 @@ def get_satellite_images(
         if cloud_pct is None or cloud_pct < 20:
             status = "Valid"
             filtered_images.append(tiles)
+        elif np.isnan(cloud_pct):
+            status = "Filtered (Low Area Coverage)"
         else:
             status = "Filtered (High Cloud Cover)"
 
@@ -508,6 +529,14 @@ def get_local_cloud_cover(
         if stats:
             # categorical histogram: [[counts], [pixel values]]
             categories = {int(val): count for count, val in zip(*stats["histogram"])}
+
+            # NaN if less than 80% of the area claimed by the footprint contains data (class 0 is nodata)
+            if cloud_mask.get("check_coverage"):
+                area = box(*bbox)
+                claimed_share = shape(item.geometry).intersection(area).area / area.area
+                data_pixels = sum(count for val, count in categories.items() if val != 0)
+                if data_pixels / (stats["valid_pixels"] + stats["masked_pixels"]) < 0.8 * claimed_share:
+                    return float("nan")
 
             # initialise values
             total_pixels = 0

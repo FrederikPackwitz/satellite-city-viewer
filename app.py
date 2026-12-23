@@ -525,14 +525,20 @@ if city_name and data_source:
             hist_timeline = None
             if time_machine:
                 recent = "Last 6 months"
-                year_configs = {y: cfg for cfg in TIME_MACHINE_CONFIGS for y in range(cfg["years"][0], (cfg["years"][1] or datetime.now().year) + 1)}
+                year_configs = {}
+                for cfg in TIME_MACHINE_CONFIGS:
+                    for y in range(cfg["years"][0], (cfg["years"][1] or datetime.now().year) + 1):
+                        year_configs.setdefault(y, []).append(cfg)
                 compare_year = year_col.selectbox("Which year?", options=[recent] + sorted(year_configs, reverse=True), key="compare_year")
 
                 if compare_year == recent:
                     compare_config, compare_images = config, dict(image_options)
                 else:
-                    compare_config = year_configs[compare_year]
-                    hist_images, hist_timeline, _ = get_satellite_images(compare_config, bbox, city_geom, year=compare_year)
+                    # sharpest satellite first, the next one only if there is no clear image
+                    for compare_config in year_configs[compare_year]:
+                        hist_images, hist_timeline, _ = get_satellite_images(compare_config, bbox, city_geom, year=compare_year)
+                        if hist_images:
+                            break
                     compare_images = {tiles[0].properties["datetime"][:10]: tiles for tiles in hist_images}
 
                 # don't compare an image with itself
@@ -543,7 +549,7 @@ if city_name and data_source:
                     if compare_year == recent:
                         st.info("Only one clear image in the last 6 months. Pick a year to compare it with the past.")
                     else:
-                        st.warning(f"No clear image from {compare_config['name']} found in {compare_year}!")
+                        st.warning(f"No clear image found in {compare_year}!")
 
                 compare_options = sorted(compare_images.keys(), reverse=True)
                 compare_date = compare_col.selectbox(
@@ -567,9 +573,9 @@ if city_name and data_source:
             auto_min = min(v[0] for v in stretch_values)
             auto_max = max(v[1] for v in stretch_values)
 
-            def build_tile_url(cfg, item_id):
+            def build_tile_url(cfg, item):
                 # construct TiTiler URL parameters
-                params = get_item_params(cfg, item_id)
+                params = get_item_params(cfg, item.id)
 
                 # cloud pixels are 0 and lie outside every colour interval, so the tiler draws them transparent
                 if cfg["cloud_fill"]:
@@ -585,6 +591,8 @@ if city_name and data_source:
 
                 # apply fixed stretch from config if given, otherwise dynamic stretch
                 params["rescale"] = cfg["rescale"] or f"{auto_min},{auto_max}"
+                if cfg.get("rescale_without_offset") and float(item.properties["s2:processing_baseline"]) < 4:
+                    params["rescale"] = cfg["rescale_without_offset"]
                 if cfg["color_formula"]:
                     params["color_formula"] = cfg["color_formula"]
 
@@ -602,8 +610,8 @@ if city_name and data_source:
                 return f"{TILERS[cfg['tiler']]['tiles']}?{urllib.parse.urlencode(params, doseq=True)}"
 
             # true colour image of the same scene, shown below the masked clouds
-            def build_fill_url(cfg, item_id):
-                params = get_item_params(cfg, item_id)
+            def build_fill_url(cfg, item):
+                params = get_item_params(cfg, item.id)
                 params.update({"assets": cfg["cloud_fill"]["assets"], "color_formula": cfg["cloud_fill"]["color_formula"], "nodata": 0})
                 return f"{TILERS[cfg['tiler']]['tiles']}?{urllib.parse.urlencode(params, doseq=True)}"
 
@@ -617,7 +625,7 @@ if city_name and data_source:
                     group = folium.FeatureGroup(name=name).add_to(m)
                     for item in tiles:
                         west, south, east, north = item.bbox
-                        layers.append(folium.TileLayer(tiles=build_url(cfg, item.id), bounds=[[south, west], [north, east]], **layer_args).add_to(group))
+                        layers.append(folium.TileLayer(tiles=build_url(cfg, item), bounds=[[south, west], [north, east]], **layer_args).add_to(group))
 
                 if cfg["cloud_fill"]:
                     add_tiles(build_fill_url, f"True color (clouds): {date}")
