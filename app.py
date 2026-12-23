@@ -101,18 +101,44 @@ st.markdown("""
             transition: flex 0.4s ease, width 0.4s ease, min-width 0.4s ease, margin-left 0.4s ease;
         }
 
+        /* gray box around the time machine (same gray as the chart legend), only visible while the toggle is on */
+        .st-key-time_machine_box {
+            position: relative;
+            border-radius: 10px;
+            transition: background-color 0.4s ease, padding 0.4s ease;
+        }
+        .st-key-time_machine_box:has(.st-key-time_machine input:checked) {
+            padding: 2.5rem 0.75rem 0.75rem;
+            background-color: rgba(128, 128, 128, 0.07);
+        }
+
+        /* the heading is placed in the top padding of the box */
+        .st-key-time_machine_box > :first-child {
+            position: absolute;
+            top: 0.5rem;
+            left: 0.75rem;
+            white-space: nowrap;
+            visibility: hidden;
+            opacity: 0;
+            transition: opacity 0.4s ease;
+        }
+        .st-key-time_machine_box:has(.st-key-time_machine input:checked) > :first-child {
+            visibility: visible;
+            opacity: 1;
+        }
+
         /* hide the year and compare date columns on narrow (stacked) screens while the time machine is off */
         @media (max-width: 639px) {
-            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine input:not(:checked)) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)) {
+            .st-key-time_machine_box:not(:has(.st-key-time_machine input:checked)) div[data-testid="stColumn"]:not(:last-child) {
                 display: none;
             }
         }
 
-        /* keep the "Which year?" and "Compare with" labels on one line and clip them while their columns slide open */
-        div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)) {
+        /* keep the "Which year?" and "Which date?" labels on one line and clip them while their columns slide open */
+        .st-key-time_machine_box div[data-testid="stColumn"]:not(:last-child) {
             overflow: hidden;
         }
-        div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)) [data-testid="stWidgetLabel"] * {
+        .st-key-time_machine_box div[data-testid="stColumn"]:not(:last-child) [data-testid="stWidgetLabel"] * {
             white-space: nowrap;
         }
 
@@ -123,27 +149,45 @@ st.markdown("""
             }
 
             /* lock the toggle to the right edge with a fixed width, so only the other boxes resize */
-            div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:has(.st-key-time_machine) {
+            .st-key-time_machine_box div[data-testid="stColumn"]:last-child {
                 flex: 0 0 auto;
                 width: auto;
                 margin-left: auto;
                 white-space: nowrap;
             }
 
-            /* the top row wraps onto a second line instead of squeezing the boxes */
-            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine) {
+            /* the time machine box wraps onto a second line instead of squeezing the other boxes */
+            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine_box) {
                 flex-wrap: wrap;
+                margin-top: -1.5rem;
             }
-            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine) > div[data-testid="stColumn"]:not(:has(.st-key-time_machine)) {
+            /* the margin and padding keep the space of the gray box free, so nothing moves up or down when it appears */
+            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine_box) > div[data-testid="stColumn"]:not(:has(.st-key-time_machine_box)) {
                 flex: 1 1 8.5rem;
                 min-width: 8.5rem;
+                margin-top: 2.5rem;
+                padding-bottom: 0.75rem;
+            }
+            .st-key-time_machine_box {
+                padding-bottom: 0.75rem;
             }
 
-            /* collapse the year and compare date columns (and their gaps) directly on the toggle state, so they slide as soon as it is clicked */
-            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine input:not(:checked)) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)) {
-                flex: 0 0 0px;
+            /* the year and compare date columns (and their gaps) open directly on the toggle state, so they slide as soon as it is clicked */
+            div[data-testid="stColumn"]:has(> * .st-key-time_machine_box) {
+                flex: 0 0 8.75rem;
+                min-width: 8.75rem;
+            }
+            div[data-testid="stColumn"]:has(> * .st-key-time_machine_box):has(.st-key-time_machine input:checked) {
+                flex: 2 1 29.25rem;
+                min-width: 29.25rem;
+            }
+            .st-key-time_machine_box div[data-testid="stColumn"]:not(:last-child) {
+                flex: 1 1 0px;
                 min-width: 0;
-                margin-left: -1rem;
+            }
+            .st-key-time_machine_box:not(:has(.st-key-time_machine input:checked)) div[data-testid="stColumn"]:not(:last-child) {
+                flex: 0 0 0px;
+                margin-right: -1rem;
             }
         }
 
@@ -293,7 +337,10 @@ if (!window.menuCloseAnimation) {
 
 st.title("Satellite City Viewer")
 # the columns for the year and the second date always exist (so the toggle never moves), but are collapsed by CSS while the toggle is off
-col1, col2, col3, year_col, compare_col, col4 = st.columns([3, 3, 3, 3, 3, 4], vertical_alignment="bottom")
+col1, col2, col3, col4 = st.columns([3, 3, 3, 10], vertical_alignment="bottom")
+with col4.container(key="time_machine_box"):
+    st.markdown("**Compare with**")
+    year_col, compare_col, toggle_col = st.columns([3, 3, 4], vertical_alignment="bottom")
 
 # split README.md into sections by "## " headings so the sidebar text has a single source
 def load_readme_sections() -> dict:
@@ -464,14 +511,14 @@ if city_name and data_source:
             options_list = sorted(image_options.keys(), reverse=True)
 
             selected_date = col3.selectbox(
-                "Which date?:", 
+                "Which date?",
                 options=options_list,
                 format_func=format_date_display,
                 index=0
             )
 
             # before/after comparison with a second date, from the last 6 months (same source) or a chosen year
-            time_machine = col4.toggle("Time machine", key="time_machine")
+            time_machine = toggle_col.toggle("Time machine", key="time_machine")
 
             # shown images as (date, config, tiles)
             shown = [(selected_date, config, image_options[selected_date])]
@@ -500,7 +547,7 @@ if city_name and data_source:
 
                 compare_options = sorted(compare_images.keys(), reverse=True)
                 compare_date = compare_col.selectbox(
-                    "Compare with:",
+                    "Which date?",
                     options=compare_options,
                     format_func=format_date_display,
                     index=len(compare_options) - 1 if compare_year == recent and compare_options else 0,
