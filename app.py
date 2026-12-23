@@ -24,7 +24,7 @@ from pathlib import Path
 # --- CUSTOM ENGINE LIBRARIES ---
 from utils import (
     DATA_CONFIG,
-    TIME_MACHINE_CONFIG,
+    TIME_MACHINE_CONFIGS,
     TILERS,
     FORECAST_DAYS,
     get_item_params,
@@ -96,29 +96,23 @@ st.markdown("""
             fill: light-dark(#000, #fff);
         }
 
-        /* smoothly resize the columns when the compare date selector appears */
+        /* smoothly resize the columns when the time machine boxes appear */
         div[data-testid="stColumn"] {
             transition: flex 0.4s ease, width 0.4s ease, min-width 0.4s ease, margin-left 0.4s ease;
         }
 
-        /* both toggles side by side in one column, so they always stay together */
-        div[data-testid="stColumn"]:has(.st-key-compare) > div[data-testid="stVerticalBlock"] {
-            flex-direction: row;
-        }
-
-        /* hide the compare date and year columns on narrow (stacked) screens while their toggles are off */
+        /* hide the year and compare date columns on narrow (stacked) screens while the time machine is off */
         @media (max-width: 639px) {
-            div[data-testid="stHorizontalBlock"]:has(.st-key-compare input:not(:checked)) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)),
-            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine input:not(:checked)) > div[data-testid="stColumn"]:nth-child(5) {
+            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine input:not(:checked)) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)) {
                 display: none;
             }
         }
 
-        /* keep the "Compare with" and "Which year?" labels on one line and clip them while their columns slide open */
-        div[data-testid="stHorizontalBlock"]:has(.st-key-compare) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)) {
+        /* keep the "Which year?" and "Compare with" labels on one line and clip them while their columns slide open */
+        div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)) {
             overflow: hidden;
         }
-        div[data-testid="stHorizontalBlock"]:has(.st-key-compare) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)) [data-testid="stWidgetLabel"] * {
+        div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)) [data-testid="stWidgetLabel"] * {
             white-space: nowrap;
         }
 
@@ -128,8 +122,8 @@ st.markdown("""
                 flex-wrap: nowrap;
             }
 
-            /* lock the toggles to the right edge with a fixed width, so only the other boxes resize */
-            div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:has(.st-key-compare) {
+            /* lock the toggle to the right edge with a fixed width, so only the other boxes resize */
+            div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"]:has(.st-key-time_machine) {
                 flex: 0 0 auto;
                 width: auto;
                 margin-left: auto;
@@ -137,17 +131,16 @@ st.markdown("""
             }
 
             /* the top row wraps onto a second line instead of squeezing the boxes */
-            div[data-testid="stHorizontalBlock"]:has(.st-key-compare) {
+            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine) {
                 flex-wrap: wrap;
             }
-            div[data-testid="stHorizontalBlock"]:has(.st-key-compare) > div[data-testid="stColumn"]:not(:has(.st-key-compare)) {
+            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine) > div[data-testid="stColumn"]:not(:has(.st-key-time_machine)) {
                 flex: 1 1 8.5rem;
                 min-width: 8.5rem;
             }
 
-            /* collapse the compare date and year columns (and their gaps) directly on the toggle state, so they slide as soon as it is clicked */
-            div[data-testid="stHorizontalBlock"]:has(.st-key-compare input:not(:checked)) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)),
-            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine input:not(:checked)) > div[data-testid="stColumn"]:nth-child(5) {
+            /* collapse the year and compare date columns (and their gaps) directly on the toggle state, so they slide as soon as it is clicked */
+            div[data-testid="stHorizontalBlock"]:has(.st-key-time_machine input:not(:checked)) > div[data-testid="stColumn"]:is(:nth-child(4), :nth-child(5)) {
                 flex: 0 0 0px;
                 min-width: 0;
                 margin-left: -1rem;
@@ -299,8 +292,8 @@ if (!window.menuCloseAnimation) {
 """, unsafe_allow_javascript=True)
 
 st.title("Satellite City Viewer")
-# the columns for the second date and the year always exist (so the toggles never move), but are collapsed by CSS while the toggles are off
-col1, col2, col3, compare_col, year_col, col4 = st.columns([3, 3, 3, 3, 3, 4], vertical_alignment="bottom")
+# the columns for the year and the second date always exist (so the toggle never moves), but are collapsed by CSS while the toggle is off
+col1, col2, col3, year_col, compare_col, col4 = st.columns([3, 3, 3, 3, 3, 4], vertical_alignment="bottom")
 
 # split README.md into sections by "## " headings so the sidebar text has a single source
 def load_readme_sections() -> dict:
@@ -348,9 +341,8 @@ with st.sidebar:
     1. choose the data source in the left menu box
     2. type your desired city in the search box and pick a suggestion (or press Enter to search exactly what you typed)
     3. choose your desired date in the menu box on the right
-    4. optionally switch on *Compare dates*, pick a second date and drag the slider on the map
-    5. for a look into the past, also switch on *Time machine* and pick a year between 1984 and 2011
-    """, icon=":material/info:")
+    4. optionally switch on the *Time machine*, pick a year (back to 1984) and a second date, and drag the slider on the map to compare both images
+    """,icon=":material/info:")
             
     for heading in ["How does the filtering work?", "Where does the data come from?", "How is the app built?"]:
         with st.expander(heading):
@@ -478,35 +470,40 @@ if city_name and data_source:
                 index=0
             )
 
-            # before/after comparison with a second date, from the last 6 months or (time machine) a past year
-            compare = col4.toggle("Compare dates", key="compare")
-            if not compare:
-                st.session_state["time_machine"] = False
-            time_machine = col4.toggle("Time machine", key="time_machine", disabled=not compare)
+            # before/after comparison with a second date, from the last 6 months (same source) or a chosen year
+            time_machine = col4.toggle("Time machine", key="time_machine")
 
             # shown images as (date, config, tiles)
             shown = [(selected_date, config, image_options[selected_date])]
+            hist_timeline = None
             if time_machine:
-                first_year, last_year = TIME_MACHINE_CONFIG["years"]
-                compare_year = year_col.selectbox("Which year?", options=list(range(last_year, first_year - 1, -1)), key="compare_year")
-                hist_images, hist_timeline, _ = get_satellite_images(TIME_MACHINE_CONFIG, bbox, city_geom, year=compare_year)
-                compare_config = TIME_MACHINE_CONFIG
-                compare_images = {tiles[0].properties["datetime"][:10]: tiles for tiles in hist_images}
-                if not compare_images:
-                    st.warning(f"No clear Landsat 4-5 image found in {compare_year}!")
-            elif compare:
-                compare_config = config
-                compare_images = {d: image_options[d] for d in options_list if d != selected_date}
-                if not compare_images:
-                    st.info("Only one clear image in the last 6 months. Switch on the *Time machine* to compare it with the past.")
+                recent = "Last 6 months"
+                year_configs = {y: cfg for cfg in TIME_MACHINE_CONFIGS for y in range(cfg["years"][0], (cfg["years"][1] or datetime.now().year) + 1)}
+                compare_year = year_col.selectbox("Which year?", options=[recent] + sorted(year_configs, reverse=True), key="compare_year")
 
-            if compare:
+                if compare_year == recent:
+                    compare_config, compare_images = config, dict(image_options)
+                else:
+                    compare_config = year_configs[compare_year]
+                    hist_images, hist_timeline, _ = get_satellite_images(compare_config, bbox, city_geom, year=compare_year)
+                    compare_images = {tiles[0].properties["datetime"][:10]: tiles for tiles in hist_images}
+
+                # don't compare an image with itself
+                if compare_config["collection"] == config["collection"]:
+                    compare_images.pop(selected_date, None)
+
+                if not compare_images:
+                    if compare_year == recent:
+                        st.info("Only one clear image in the last 6 months. Pick a year to compare it with the past.")
+                    else:
+                        st.warning(f"No clear image from {compare_config['name']} found in {compare_year}!")
+
                 compare_options = sorted(compare_images.keys(), reverse=True)
                 compare_date = compare_col.selectbox(
                     "Compare with:",
                     options=compare_options,
                     format_func=format_date_display,
-                    index=0 if time_machine or not compare_options else len(compare_options) - 1,
+                    index=len(compare_options) - 1 if compare_year == recent and compare_options else 0,
                     disabled=not compare_options
                 )
                 if compare_date:
@@ -844,7 +841,7 @@ if city_name and data_source:
                     if row["Status"] == "Predicted Overpass":
                         row["Cloud Cover (%)"] = pass_clouds.get(row["Date"])
 
-            def show_timeline_chart(timeline_data):
+            def show_timeline_chart(timeline_data, chart_config):
                 df = pd.DataFrame(timeline_data)
 
                 # format cloud cover to be a readable string instead of a float/NaN
@@ -854,8 +851,9 @@ if city_name and data_source:
                 is_forecast = (df["Status"] == "Predicted Overpass") & (df["Cloud Cover (%)"] != "N/A")
                 df.loc[is_forecast, "Cloud Cover (%)"] += " (forecast)"
 
-                # highlight the dates currently displayed on the map
-                is_shown = (df["Status"] == "Valid") & df["Date"].apply(lambda d: d.strftime("%Y-%m-%d")).isin(shown_dates)
+                # highlight the dates of this source currently displayed on the map
+                chart_dates = [date for date, cfg, _ in shown if cfg is chart_config]
+                is_shown = (df["Status"] == "Valid") & df["Date"].apply(lambda d: d.strftime("%Y-%m-%d")).isin(chart_dates)
                 df.loc[is_shown, "Status"] = "Shown on Map"
 
                 # map statuses to distinct colors (no forecast in historical years)
@@ -901,12 +899,12 @@ if city_name and data_source:
 
                 st.altair_chart(chart, width="stretch")
 
-            show_timeline_chart(timeline_data)
+            show_timeline_chart(timeline_data, config)
 
             # overpasses of the time machine year (explains why a date is missing)
-            if time_machine and hist_timeline:
-                st.subheader(f"Landsat 4-5 Overpasses in {compare_year}")
-                show_timeline_chart(hist_timeline)
+            if hist_timeline:
+                st.subheader(f"Overpasses in {compare_year}: {compare_config['name']}")
+                show_timeline_chart(hist_timeline, compare_config)
 
             # --- TEMPERATURE SCALE ---
             

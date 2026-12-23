@@ -104,8 +104,8 @@ DATA_CONFIG = {
     }
 }
 
-# historical true color images for the time machine (searched one year at a time)
-TIME_MACHINE_CONFIG = {
+# true color images for the time machine (searched one year at a time)
+LANDSAT_4_5_CONFIG = {
     "name": "Landsat 4-5 (true colour)",
     "catalog_url": "https://planetarycomputer.microsoft.com/api/stac/v1",
     "collection": "landsat-c2-l2",
@@ -128,6 +128,14 @@ TIME_MACHINE_CONFIG = {
     "legend": None,
     "attribution": "Data: USGS/NASA, Tiles: Microsoft Planetary Computer"
 }
+
+# the chosen year decides the satellite (None = up to the current year, no satellite covers 2012)
+TIME_MACHINE_CONFIGS = [
+    LANDSAT_4_5_CONFIG,
+    {**LANDSAT_4_5_CONFIG, "name": "Landsat 8 (true colour)", "platforms": ["landsat-8"], "years": (2013, 2017)},
+    # the catalog has almost no Sentinel-2 images before 2018
+    {**DATA_CONFIG["Sentinel-2 (visual)"], "name": "Sentinel-2 (true colour)", "years": (2018, None)}
+]
 
 # function for building the item-specific query parameters of the tile server
 def get_item_params(config: Dict[str, Any], item_id: str) -> Dict[str, str]:

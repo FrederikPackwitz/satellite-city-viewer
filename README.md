@@ -1,12 +1,12 @@
 # :artificial_satellite: About Satellite City Viewer
-Satellite City Viewer is a Streamlit application that displays recent satellite imagery for a city of choice. Currently, RGB images from Sentinel-2, Synthetic Aperture Radar (SAR) images from Sentinel-1, and Thermal Infrared images from Landsat 8 and 9 are available. With the time machine, any of these images can be compared with a true color image from Landsat 4 and 5 taken between 1984 and 2011.
+Satellite City Viewer is a Streamlit application that displays recent satellite imagery for a city of choice. Currently, RGB images from Sentinel-2, Synthetic Aperture Radar (SAR) images from Sentinel-1, and Thermal Infrared images from Landsat 8 and 9 are available. With the time machine, any of these images can be compared with a second image from the last 6 months or with a true color image from a past year: Landsat 4 and 5 (1984-2011), Landsat 8 (2013-2017) or Sentinel-2 (since 2018).
  
 **Try the Web-App:**  [![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://satellite-city-viewer.streamlit.app)
 
 ## How does the filtering work?
 The purpose of this app is to only show satellite images that cover a given city sufficiently. Therefore, only images that cover at least 80% of the city area are included. Sentinel-2 images are delivered in tiles of about 110 x 110 km, so all tiles from the same overpass are combined into one image first. 
 Additionally, only images where the overall cloud cover is less than 60% and the local cloud cover within a bounding box around the city is less than 20% are used. This filter is only applied to the RGB and thermal infrared data, as SAR passes through clouds. In the thermal infrared images, the remaining clouds and cloud shadows are replaced by the true color image of the same Landsat scene, so they can't be mistaken for cold ground.
-The historical images of the time machine pass the same filters, but only for the chosen year, so that the APIs don't have to check decades of images at once.
+The historical images of the time machine pass the same filters, but only for the chosen year, so that the APIs don't have to check decades of images at once. The year 2012 is missing, because none of these satellites took images then.
 
 ## Where does the data come from?
 All displayed data is acquired from SpatioTemporal Asset Catalogs (STAC). The images from Sentinel-2 are acquired from the [Earthsearch Catalog](https://element84.com/earth-search/) by Element84, and the terrain-corrected Sentinel-1 data (RTC) and the data from Landsat 4-5 and 8-9 are streamed using the API of the [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com).
